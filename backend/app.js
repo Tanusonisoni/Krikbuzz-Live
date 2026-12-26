@@ -1,14 +1,35 @@
 import cors from 'cors';
+import dotenv from 'dotenv';
 import express from 'express';
 import helmet from 'helmet';
+import { User } from './models/user.js';
+import { createAuthRouter } from './routes/auth.js';
 
 export const app = express();
 
+dotenv.config();
+
 app.disable('x-powered-by');
 app.use(helmet());
-app.use(cors());
+app.use(cors({ origin: process.env.CLIENT_URL || 'http://localhost:5173' }));
 app.use(express.json({ limit: '16kb' }));
 
 app.get('/health', (_request, response) => {
   response.status(200).json({ status: 'ok' });
+});
+
+app.use('/auth', createAuthRouter({ UserModel: User }));
+
+app.use((_request, response) => {
+  response.status(404).json({ error: { code: 'NOT_FOUND', message: 'Route not found' } });
+});
+
+app.use((error, _request, response, _next) => {
+  const status = error.status === 400 ? 400 : 500;
+  response.status(status).json({
+    error: {
+      code: status === 400 ? 'INVALID_JSON' : 'INTERNAL_ERROR',
+      message: status === 400 ? 'Request body must contain valid JSON' : 'An unexpected error occurred',
+    },
+  });
 });

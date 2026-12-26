@@ -4,6 +4,9 @@ import express from 'express';
 import helmet from 'helmet';
 import { User } from './models/user.js';
 import { createAuthRouter } from './routes/auth.js';
+import { Ball } from './models/ball.js';
+import { Match } from './models/match.js';
+import { createMatchesRouter } from './routes/matches.js';
 
 export const app = express();
 
@@ -19,6 +22,7 @@ app.get('/health', (_request, response) => {
 });
 
 app.use('/auth', createAuthRouter({ UserModel: User }));
+app.use('/matches', createMatchesRouter({ MatchModel: Match, BallModel: Ball }));
 
 app.use((_request, response) => {
   response.status(404).json({ error: { code: 'NOT_FOUND', message: 'Route not found' } });

@@ -1,0 +1,42 @@
+import { Router } from 'express';
+import { sendError } from '../services/errors.js';
+
+const matchIdPattern = /^[a-zA-Z0-9_-]{1,64}$/;
+
+export function createMatchesRouter({ MatchModel, BallModel }) {
+  const router = Router();
+
+  router.get('/', async (_request, response, next) => {
+    try {
+      const matches = await MatchModel.find({}).sort({ createdAt: 1 }).lean();
+      return response.json(matches);
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  router.get('/:id/balls', async (request, response, next) => {
+    const { id } = request.params;
+    if (!matchIdPattern.test(id)) return sendError(response, 400, 'INVALID_MATCH_ID', 'matchId must be 1 to 64 letters, digits, underscores, or hyphens');
+
+    let since = 0;
+    if (request.query.since !== undefined) {
+      const value = request.query.since;
+      if (typeof value !== 'string' || !/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) {
+        return sendError(response, 400, 'INVALID_SINCE', 'since must be a non-negative safe integer');
+      }
+      since = Number(value);
+    }
+
+    try {
+      const match = await MatchModel.findOne({ matchId: id }).lean();
+      if (!match) return sendError(response, 404, 'MATCH_NOT_FOUND', 'Match not found');
+      const balls = await BallModel.find({ matchId: id, seq: { $gt: since } }).sort({ seq: 1 }).lean();
+      return response.json({ balls });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  return router;
+}

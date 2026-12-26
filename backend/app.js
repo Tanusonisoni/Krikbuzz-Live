@@ -7,6 +7,9 @@ import { createAuthRouter } from './routes/auth.js';
 import { Ball } from './models/ball.js';
 import { Match } from './models/match.js';
 import { createMatchesRouter } from './routes/matches.js';
+import { createAuthenticate } from './middleware/authenticate.js';
+import { recordDelivery } from './services/deliveries.js';
+import { generateDelivery } from './services/simulator.js';
 
 export const app = express();
 
@@ -22,13 +25,22 @@ app.get('/health', (_request, response) => {
 });
 
 app.use('/auth', createAuthRouter({ UserModel: User }));
-app.use('/matches', createMatchesRouter({ MatchModel: Match, BallModel: Ball }));
+const authenticate = createAuthenticate({ UserModel: User, secret: process.env.JWT_SECRET });
+app.use('/matches', createMatchesRouter({
+  MatchModel: Match,
+  BallModel: Ball,
+  authenticate,
+  simulateDelivery: (matchId) => recordDelivery(matchId, generateDelivery()),
+}));
 
 app.use((_request, response) => {
   response.status(404).json({ error: { code: 'NOT_FOUND', message: 'Route not found' } });
 });
 
 app.use((error, _request, response, _next) => {
+  if (error.status && error.code) {
+    return response.status(error.status).json({ error: { code: error.code, message: error.message } });
+  }
   const status = error.status === 400 ? 400 : 500;
   response.status(status).json({
     error: {

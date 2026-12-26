@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import express from 'express';
 import request from 'supertest';
+import jwt from 'jsonwebtoken';
+import { createAuthenticate } from '../middleware/authenticate.js';
 import { createMatchesRouter } from '../routes/matches.js';
+import { createDeliveryService } from '../services/deliveries.js';
 import { ensureDemoMatch } from '../services/demoMatch.js';
 import {
   applyDelivery,
@@ -12,6 +15,9 @@ import {
   runRate,
   scoreSnapshot,
 } from '../services/scoring.js';
+import { generateDelivery, startSimulator } from '../services/simulator.js';
+
+const testSecret = 'phase-four-tests-use-a-secret-of-at-least-32-bytes';
 
 const matchDocs = [{ matchId: 'demo', teamA: 'A', teamB: 'B', innings: 1, runs: 18, wickets: 1, legalBalls: 8, lastSeq: 4 }];
 const ballDocs = [
@@ -34,7 +40,12 @@ function createApp() {
     find: ({ matchId, seq }) => query(ballDocs.filter((ball) => ball.matchId === matchId && ball.seq > seq.$gt).sort((a, b) => a.seq - b.seq)),
   };
   const app = express();
-  app.use('/matches', createMatchesRouter({ MatchModel, BallModel }));
+  app.use('/matches', createMatchesRouter({
+    MatchModel,
+    BallModel,
+    authenticate: (_request, _response, next) => next(),
+    simulateDelivery: async () => ({ ball: { seq: 1 }, score: {} }),
+  }));
   return app;
 }
 
@@ -95,4 +106,115 @@ test('run rate uses legal balls and innings roll over at ten wickets or the over
   const snapshot = scoreSnapshot({ ...match, runs: 28, wickets: 2, legalBalls: 14 });
   assert.equal(snapshot.overs, '2.2');
   assert.equal(snapshot.runRate, 12);
+});
+
+test('delivery service allocates increasing sequence numbers and commits ball plus score in one transaction', async () => {
+  let match = {
+    matchId: 'demo', teamA: 'A', teamB: 'B', status: 'live', innings: 1,
+    runs: 4, wickets: 0, legalBalls: 5, lastSeq: 7, oversLimit: 20,
+  };
+  const savedBalls = [];
+  const MatchModel = {
+    findOne: () => ({ session: () => ({ lean: async () => ({ ...match }) }) }),
+    async findOneAndUpdate(filter, update) {
+      assert.equal(filter.lastSeq, match.lastSeq);
+      match = { ...match, ...update.$set, lastSeq: match.lastSeq + update.$inc.lastSeq };
+      return { ...match };
+    },
+  };
+  const BallModel = {
+    async create([ball]) {
+      const saved = { ...ball, toObject() { return { ...ball }; } };
+      savedBalls.push(saved);
+      return [saved];
+    },
+  };
+  const service = createDeliveryService({
+    MatchModel,
+    BallModel,
+    startSession: async () => ({ withTransaction: async (work) => work(), endSession: async () => {} }),
+  });
+  const first = await service('demo', {
+    batter: 'A. Sharma', batterRuns: 2, extras: { wide: 1 }, wicket: null, commentary: 'A. Sharma adds runs.',
+  });
+  const second = await service('demo', {
+    batter: 'A. Sharma', batterRuns: 4, extras: {}, wicket: null, commentary: 'A. Sharma hits four.',
+  });
+
+  assert.deepEqual([first.ball.seq, second.ball.seq], [8, 9]);
+  assert.deepEqual([first.ball.over, first.ball.ball, first.ball.isLegal], [1, 6, false]);
+  assert.equal(first.score.legalBalls, 5);
+  assert.equal(second.score.legalBalls, 6);
+  assert.equal(second.score.runs, 11);
+  assert.deepEqual(savedBalls.map((ball) => ball.seq), [8, 9]);
+});
+
+test('delivery service rolls to the next innings but preserves the sequence counter', async () => {
+  let match = {
+    matchId: 'demo', teamA: 'A', teamB: 'B', status: 'live', innings: 3,
+    runs: 96, wickets: 9, legalBalls: 25, lastSeq: 400, oversLimit: 20,
+  };
+  let savedBall;
+  const service = createDeliveryService({
+    MatchModel: {
+      findOne: () => ({ session: () => ({ lean: async () => ({ ...match }) }) }),
+      async findOneAndUpdate(_filter, update) {
+        match = { ...match, ...update.$set, lastSeq: match.lastSeq + 1 };
+        return { ...match };
+      },
+    },
+    BallModel: { async create([ball]) { savedBall = ball; return [ball]; } },
+    startSession: async () => ({ withTransaction: async (work) => work(), endSession: async () => {} }),
+  });
+  const result = await service('demo', {
+    batter: 'K. Rao', batterRuns: 0, extras: {}, wicket: 'caught', commentary: 'K. Rao is out caught.',
+  });
+  assert.equal(savedBall.innings, 3);
+  assert.equal(savedBall.seq, 401);
+  assert.deepEqual([result.score.innings, result.score.runs, result.score.wickets, result.score.legalBalls], [4, 0, 0, 0]);
+  assert.equal(result.score.lastSeq, 401);
+});
+
+test('admin simulate route rejects fans and lets an authenticated admin create a delivery', async () => {
+  const users = new Map([
+    ['fan-id', { _id: 'fan-id', role: 'fan', name: 'Fan', email: 'fan@example.com' }],
+    ['admin-id', { _id: 'admin-id', role: 'admin', name: 'Admin', email: 'admin@example.com' }],
+  ]);
+  const app = express();
+  app.use('/matches', createMatchesRouter({
+    MatchModel: { find: () => query(matchDocs), findOne: () => query(matchDocs[0]) },
+    BallModel: { find: () => query([]) },
+    authenticate: createAuthenticate({ UserModel: { findById: async (id) => users.get(id) }, secret: testSecret }),
+    simulateDelivery: async (matchId) => ({ ball: { matchId, seq: 5 }, score: { lastSeq: 5 } }),
+  }));
+  const fanToken = jwt.sign({ sub: 'fan-id' }, testSecret);
+  const adminToken = jwt.sign({ sub: 'admin-id' }, testSecret);
+  assert.equal((await request(app).post('/matches/demo/simulate')).status, 401);
+  const forbidden = await request(app).post('/matches/demo/simulate').set('Authorization', `Bearer ${fanToken}`);
+  assert.equal(forbidden.status, 403);
+  const success = await request(app).post('/matches/demo/simulate').set('Authorization', `Bearer ${adminToken}`);
+  assert.equal(success.status, 201);
+  assert.equal(success.body.ball.seq, 5);
+});
+
+test('simulator output includes batter, total scoring inputs, and commentary', () => {
+  const delivery = generateDelivery(() => 0.5);
+  assert.equal(typeof delivery.batter, 'string');
+  assert.equal(typeof delivery.batterRuns, 'number');
+  assert.equal(typeof delivery.commentary, 'string');
+});
+
+test('background simulator starts immediately, repeats, and stops cleanly', async () => {
+  let deliveries = 0;
+  const stop = startSimulator(async (matchId, delivery) => {
+    assert.equal(matchId, 'demo');
+    assert.ok(delivery.commentary);
+    deliveries += 1;
+  }, { intervalMs: 2, random: () => 0.5 });
+  await new Promise((resolve) => setTimeout(resolve, 12));
+  await stop();
+  const stoppedAt = deliveries;
+  await new Promise((resolve) => setTimeout(resolve, 8));
+  assert.ok(stoppedAt >= 2);
+  assert.equal(deliveries, stoppedAt);
 });

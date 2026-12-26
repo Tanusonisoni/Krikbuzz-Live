@@ -1,9 +1,10 @@
 import { Router } from 'express';
+import { requireRole } from '../middleware/authenticate.js';
 import { sendError } from '../services/errors.js';
 
 const matchIdPattern = /^[a-zA-Z0-9_-]{1,64}$/;
 
-export function createMatchesRouter({ MatchModel, BallModel }) {
+export function createMatchesRouter({ MatchModel, BallModel, authenticate, simulateDelivery }) {
   const router = Router();
 
   router.get('/', async (_request, response, next) => {
@@ -33,6 +34,17 @@ export function createMatchesRouter({ MatchModel, BallModel }) {
       if (!match) return sendError(response, 404, 'MATCH_NOT_FOUND', 'Match not found');
       const balls = await BallModel.find({ matchId: id, seq: { $gt: since } }).sort({ seq: 1 }).lean();
       return response.json({ balls });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  router.post('/:id/simulate', authenticate, requireRole('admin'), async (request, response, next) => {
+    const { id } = request.params;
+    if (!matchIdPattern.test(id)) return sendError(response, 400, 'INVALID_MATCH_ID', 'matchId must be 1 to 64 letters, digits, underscores, or hyphens');
+    try {
+      const result = await simulateDelivery(id);
+      return response.status(201).json(result);
     } catch (error) {
       return next(error);
     }

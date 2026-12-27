@@ -87,6 +87,23 @@ test('required /api/auth paths preserve the auth response contract', async () =>
   const login = await request(app).post('/api/auth/login').send({ email: 'api@example.com', password: 'strongpass123' });
   assert.equal(login.status, 200);
   assert.equal(login.body.user._id, '1');
+  const currentUser = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${login.body.token}`);
+  assert.equal(currentUser.status, 200);
+  assert.deepEqual(currentUser.body, { user: { _id: '1', name: 'API Fan', email: 'api@example.com', role: 'fan' } });
+  assert.equal((await request(app).get('/api/auth/me')).status, 401);
+});
+
+test('current-user endpoint rejects expired tokens and deleted accounts', async () => {
+  const app = createTestApp();
+  const expiredToken = jwt.sign({ sub: 'missing' }, secret, { expiresIn: -1 });
+  const expired = await request(app).get('/auth/me').set('Authorization', `Bearer ${expiredToken}`);
+  assert.equal(expired.status, 401);
+  assert.equal(expired.body.error.code, 'UNAUTHENTICATED');
+
+  const deletedUserToken = jwt.sign({ sub: 'deleted-user' }, secret, { expiresIn: '1h' });
+  const deleted = await request(app).get('/auth/me').set('Authorization', `Bearer ${deletedUserToken}`);
+  assert.equal(deleted.status, 401);
+  assert.equal(deleted.body.error.code, 'UNAUTHENTICATED');
 });
 
 test('bearer authentication uses current database role and enforces role checks', async () => {

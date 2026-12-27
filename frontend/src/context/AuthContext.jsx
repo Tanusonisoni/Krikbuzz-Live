@@ -1,4 +1,5 @@
-import { createContext, useContext, useMemo, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { api } from '../services/api.js';
 
 const AuthContext = createContext(null);
 function readStoredUser() {
@@ -11,6 +12,22 @@ function readStoredToken() {
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(readStoredUser);
   const [token, setToken] = useState(readStoredToken);
+
+  useEffect(() => {
+    if (!token) return undefined;
+    let active = true;
+    api.get('/api/auth/me')
+      .then(({ data }) => { if (active) setUser(data.user); })
+      .catch((error) => {
+        if (!active || error.response?.status !== 401) return;
+        localStorage.removeItem('krikbuzz.token');
+        localStorage.removeItem('krikbuzz.user');
+        setToken(null);
+        setUser(null);
+      });
+    return () => { active = false; };
+  }, [token]);
+
   const value = useMemo(() => ({
     user,
     token,

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import { createAuthenticate } from '../middleware/authenticate.js';
 import { sendError } from '../services/errors.js';
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -34,7 +35,12 @@ function publicUser(user) {
   return { _id: String(user._id), name: user.name, email: user.email, role: user.role };
 }
 
-export function createAuthRouter({ UserModel, secret = process.env.JWT_SECRET, expiresIn = process.env.JWT_EXPIRES_IN || '7d' }) {
+export function createAuthRouter({
+  UserModel,
+  secret = process.env.JWT_SECRET,
+  expiresIn = process.env.JWT_EXPIRES_IN || '7d',
+  authenticate = createAuthenticate({ UserModel, secret }),
+}) {
   const router = Router();
 
   router.post('/signup', async (request, response, next) => {
@@ -78,6 +84,15 @@ export function createAuthRouter({ UserModel, secret = process.env.JWT_SECRET, e
       return next(error);
     }
   });
+
+  router.get('/me', authenticate, (request, response) => response.json({
+    user: {
+      _id: request.user.id,
+      name: request.user.name,
+      email: request.user.email,
+      role: request.user.role,
+    },
+  }));
 
   return router;
 }

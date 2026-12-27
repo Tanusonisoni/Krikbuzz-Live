@@ -8,6 +8,7 @@ import { startRedisSimulatorCoordinator } from './services/simulatorCoordinator.
 import { connectRedisEventBridge } from './services/redisEvents.js';
 import { Match } from './models/match.js';
 import { Ball } from './models/ball.js';
+import { User } from './models/user.js';
 import { attachMatchWebSocketServer } from './services/webSocketHub.js';
 import { closeSharedChatRateLimiter, configureSharedChatRateLimiter, createRedisChatRateLimiter } from './services/chatRateLimiter.js';
 

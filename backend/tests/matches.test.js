@@ -86,7 +86,9 @@ test('demo match seeding is an idempotent upsert with the required identifier an
   };
   await ensureDemoMatch({ findOneAndUpdate: async (...args) => { observed = args; return expected; } });
   assert.equal(observed[0].matchId, 'demo');
-  assert.deepEqual(observed[1].$setOnInsert, expected);
+  const insertDefaults = { ...expected };
+  delete insertDefaults.status;
+  assert.deepEqual(observed[1].$setOnInsert, insertDefaults);
   assert.deepEqual(observed[1].$set, { status: 'live' });
   assert.equal(observed[2].upsert, true);
 });

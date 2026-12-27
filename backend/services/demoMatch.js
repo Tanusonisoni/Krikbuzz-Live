@@ -9,7 +9,6 @@ export async function ensureDemoMatch(MatchModel = Match) {
         matchId: 'demo',
         teamA: 'Chennai Comets',
         teamB: 'Mumbai Meteors',
-        status: 'live',
         innings: 1,
         runs: 0,
         wickets: 0,

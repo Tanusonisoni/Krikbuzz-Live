@@ -12,7 +12,7 @@ import time
 from urllib.parse import urlparse
 
 import websocket
-from gevent import sleep as gevent_sleep
+from gevent import sleep as gevent_sleep, spawn as gevent_spawn
 from locust import HttpUser, between, events, task
 
 
@@ -61,10 +61,11 @@ class MatchFan(HttpUser):
             expected = {ball['seq'] for ball in history_response.json()['balls'] if ball['seq'] <= self.last_seq}
             parsed = urlparse(self.host)
             scheme = 'wss' if parsed.scheme == 'https' else 'ws'
+            origin = os.getenv('LOCUST_ORIGIN', 'http://localhost:5173')
             self.ws = websocket.create_connection(
                 f'{scheme}://{parsed.netloc}/ws/matches/demo?since={since}',
                 timeout=1,
-                origin=f'{parsed.scheme}://{parsed.netloc}',
+                origin=origin,
                 enable_multithread=True,
             )
             deadline = time.monotonic() + 5
@@ -83,6 +84,7 @@ class MatchFan(HttpUser):
             with LOCK:
                 CONNECTED.add(self.client_id)
                 PEAK_CONNECTED = max(PEAK_CONNECTED, len(CONNECTED))
+            self.listener = gevent_spawn(self._listen_loop)
         except Exception as error:
             self.environment.events.request.fire(
                 request_type='WEBSOCKET', name='connect/replay demo', response_time=0,
@@ -117,6 +119,10 @@ class MatchFan(HttpUser):
                     LATENCIES_MS.append((received - TARGETS[seq]['started']) * 1000)
         return event
 
+    def _listen_loop(self):
+        while self.ws and self.ws.connected:
+            self._receive()
+
     @task
     def listen_and_drive(self):
         global LIVE_MISSING
@@ -131,15 +137,16 @@ class MatchFan(HttpUser):
                     ready = len(CONNECTED)
                 if ready >= expected_users:
                     break
-                self._receive()
+                gevent_sleep(0.05)
             if self.environment.runner.user_count >= expected_users:
-                admin_token = os.getenv('ADMIN_TOKEN')
+                admin_token = getattr(self, 'admin_token', None) or os.getenv('ADMIN_TOKEN')
                 if not admin_token and os.getenv('ADMIN_EMAIL') and os.getenv('ADMIN_PASSWORD'):
                     login = self.client.post('/auth/login', json={
                         'email': os.environ['ADMIN_EMAIL'], 'password': os.environ['ADMIN_PASSWORD'],
                     }, name='admin login')
                     if login.ok:
                         admin_token = login.json()['token']
+                        self.admin_token = admin_token
                 if admin_token:
                     started = time.monotonic()
                     with self.client.post(
@@ -165,13 +172,15 @@ class MatchFan(HttpUser):
                                 received_clients = {client_id for client_id in target['expected'] if (client_id, seq) in SEEN}
                                 LIVE_MISSING += len(target['expected'] - received_clients)
                                 target['checked'] = True
-            self._receive()
         else:
-            self._receive()
+            self.wait()
 
     def on_stop(self):
         with LOCK:
             CONNECTED.discard(getattr(self, 'client_id', -1))
+        listener = getattr(self, 'listener', None)
+        if listener:
+            listener.kill(block=False)
         if getattr(self, 'ws', None):
             try:
                 self.ws.close()

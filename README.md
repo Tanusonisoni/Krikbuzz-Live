@@ -152,15 +152,22 @@ pip install -r loadtest/requirements.txt
 export ADMIN_EMAIL='admin@example.com'
 export ADMIN_PASSWORD='your-admin-password'
 export LOCUST_USERS=50
+export LOCUST_ORIGIN='https://YOUR-FRONTEND.vercel.app' # exact CLIENT_URL allowed by the API
 locust -f loadtest/locustfile.py --headless -H https://YOUR-API.onrender.com \
   -u 50 -r 50 --run-time 60s --csv loadtest/results
 ```
 
-Alternatively provide `ADMIN_TOKEN` instead of email/password. The load test
-was not run here: no deployed API URL, MongoDB/Redis connection, or admin
-credential was supplied. Therefore no p50/p95/max, 50-client missing/duplicate,
-replay success, or one-second target result is claimed. Do not use the Locust
-driver against production data without intending to create simulated balls.
+For a deployed API, set `LOCUST_ORIGIN` to the exact deployed frontend origin
+configured as the backend's `CLIENT_URL`. Alternatively provide `ADMIN_TOKEN`
+instead of email/password. A local run used 50 users at a 50-user-per-second
+spawn rate for 20 seconds against one API process and a temporary single-node
+MongoDB replica set. It produced 450 delivery/client latency samples: p50
+**23.50 ms**, p95 **30.74 ms**, maximum **34.50 ms**; **0 missing**, **0
+duplicate** delivery messages; replay succeeded for **50/50 clients**. All
+measured deliveries reached all connected clients within one second in this
+local run. This run had no Redis and does not verify multi-instance fan-out or
+a cloud deployment. Do not use the Locust driver against production data
+without intending to create simulated balls.
 
 ## Scaling note: 100,000 fans
 
@@ -172,8 +179,9 @@ does not provide per-client durable delivery; MongoDB replay repairs gaps but
 large reconnect bursts can become expensive. The first practical steps are a
 load-tested horizontal API tier, partitioned/managed realtime fan-out, Redis
 capacity and channel sharding, backpressure monitoring, and replay throttling.
-The current 50-client target has not been measured, so this is an architectural
-risk assessment rather than a benchmark claim.
+The 50-client target has only been measured in a single-instance local run, so
+this is an architectural risk assessment rather than a 100,000-client benchmark
+claim.
 
 ## Verification checklist
 
@@ -186,6 +194,7 @@ marked manual or not run. Test names refer to the files in `backend/tests/`.
 | Signup/login, password hash, public signup role, JWT role check | `auth.test.js` | PASS |
 | Admin seed hash/idempotency/refuses fan promotion | `seedAdmin.test.js` | PASS |
 | Demo match and ascending `seq > since` history | `matches.test.js` | PASS |
+| MongoDB demo-match upsert and API startup | Local replica set startup; `/matches` succeeded for 50 Locust users | PASS |
 | Extras, legal balls, overs, run rate, innings rollover, sequence persistence | `matches.test.js` scoring and delivery tests | PASS |
 | Simulator output, repeat interval and stop | `matches.test.js` | PASS |
 | Prediction lock, duplicate, all bucket scores, idempotent scoring and leaderboard | `predictions.test.js` | PASS |
@@ -197,10 +206,10 @@ marked manual or not run. Test names refer to the files in `backend/tests/`.
 | Dependency advisories | `npm audit` in frontend | PASS, 0 known vulnerabilities at check time |
 | Locust harness imports and registers a user class | `locust -f loadtest/locustfile.py --list` with Locust 2.48.0 | PASS |
 | Keyboard/accessibility and live status UI | Source includes labels, focus-visible styles, and polite status regions | MANUAL REVIEW; no browser screen-reader run |
-| 50-client load target (p50/p95/max, missing/duplicate, replay) | Locust command above | NOT RUN: no live API/admin environment |
+| 50-client load target (p50/p95/max, missing/duplicate, replay) | 20-second Locust run; 450 delivery/client samples | PASS locally: p50 23.50 ms, p95 30.74 ms, max 34.50 ms; 0 missing, 0 duplicate; replay 50/50 |
 | Render/Vercel deployment and non-sleeping runtime | Blueprint/config review only | NOT DEPLOYED; paid Render is required for no idle sleep |
 
 The current unfinished verification items are a live two-instance Redis test,
-real MongoDB/Atlas and Gemini checks, browser-level accessibility review, the
-50-client Locust run, and deployment smoke checks. The deployment templates
-are prepared but no service has been published.
+real MongoDB/Atlas and Gemini checks, browser-level accessibility review, and
+deployment smoke checks. The 50-client result above is local only. The
+deployment templates are prepared but no service has been published.

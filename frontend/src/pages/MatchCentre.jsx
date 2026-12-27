@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import Panel from '../components/Panel.jsx';
 import ConnectionBadge from '../components/ConnectionBadge.jsx';
 import { api, errorMessage, liveSocketUrl } from '../services/api.js';
 import { connectLiveMatch } from '../services/liveSocket.mjs';
+import { applyBallToScorecards } from '../services/scorecards.mjs';
 import { useAuth } from '../context/AuthContext.jsx';
 
 const buckets = ['0-5', '6-10', '11+'];
@@ -16,6 +17,8 @@ export default function MatchCentre() {
   const { user, token } = useAuth();
   const [match, setMatch] = useState(null);
   const [balls, setBalls] = useState([]);
+  const [scorecards, setScorecards] = useState([]);
+  const scorecardSeq = useRef(0);
   const [leaderboard, setLeaderboard] = useState([]);
   const [connection, setConnection] = useState('connecting');
   const [loading, setLoading] = useState(true);
@@ -34,6 +37,10 @@ export default function MatchCentre() {
     if (event.type === 'ball') {
       if (event.score) setMatch((old) => old ? { ...old, ...event.score } : event.score);
       setBalls((old) => [event, ...old.filter((item) => item.seq !== event.seq)].slice(0, 24));
+      if (Number.isSafeInteger(event.seq) && event.seq > scorecardSeq.current) {
+        scorecardSeq.current = event.seq;
+        setScorecards((old) => applyBallToScorecards(old, event));
+      }
     }
     if (event.type === 'commentary') setBalls((old) => old.map((item) => item.seq === event.seq ? { ...item, commentary: event.commentary } : item));
     if (event.type === 'chat' && event.chat) setChat((old) => appendChatOnce(old, event.chat));
@@ -48,14 +55,17 @@ export default function MatchCentre() {
         const { data } = await api.get('/matches');
         const selected = data.find((item) => item.matchId === 'demo') || data[0];
         if (!selected) throw new Error('No matches are available yet. Please try again shortly.');
-        const [history, board, chatHistory] = await Promise.all([
+        const [history, board, chatHistory, scorecardResponse] = await Promise.all([
           api.get(`/matches/${encodeURIComponent(selected.matchId)}/balls`, { params: { since: Math.max(0, selected.lastSeq - 24) } }),
           api.get(`/matches/${encodeURIComponent(selected.matchId)}/leaderboard`),
           api.get(`/matches/${encodeURIComponent(selected.matchId)}/chat`, { params: { limit: 40 } }),
+          api.get(`/matches/${encodeURIComponent(selected.matchId)}/scorecard`),
         ]);
         if (!active) return;
         setMatch(selected);
         setBalls((history.data.balls || []).reverse());
+        setScorecards(scorecardResponse.data.scorecards || []);
+        scorecardSeq.current = scorecardResponse.data.lastSeq ?? selected.lastSeq ?? 0;
         setLeaderboard(board.data.leaderboard || []);
         setChat(chatHistory.data.chats || []);
       } catch (error) { if (active) setPageError(errorMessage(error)); }
@@ -122,6 +132,9 @@ export default function MatchCentre() {
         <Panel title="Fan chat" eyebrow="Around the boundary"><div className="mb-3 max-h-64 space-y-2 overflow-y-auto" aria-live="polite" aria-label="Fan chat messages">{chat.length ? chat.map((item, index) => <article key={item.id || `${item.createdAt}-${index}`} className="rounded-xl bg-white/[.035] px-3 py-2"><p className="text-xs font-bold text-lime">{item.name || 'Fan'}</p><p className="mt-1 break-words text-sm text-slate-300">{item.text}</p></article>) : <p className="rounded-xl bg-white/[.03] p-4 text-sm text-slate-400">Chat messages will appear here live.</p>}</div>{user ? <form onSubmit={submitChat} className="flex gap-2"><label htmlFor="chat-message" className="sr-only">Write a chat message</label><input id="chat-message" className="field min-w-0 flex-1" placeholder="Say something about the game…" maxLength={280} required value={chatText} onChange={(e) => setChatText(e.target.value)} /><button disabled={busy === 'chat'} aria-label="Send chat message" className="rounded-xl bg-lime px-4 font-black text-ink disabled:opacity-50">{busy === 'chat' ? '…' : 'Send'}</button></form> : <p className="text-sm text-slate-400"><Link className="font-bold text-lime hover:underline" to="/login">Log in</Link> to join the chat.</p>}</Panel>
       </div>
     </div>
+    <Panel title="Innings scorecards" eyebrow="Batting and extras">
+      {scorecards.length ? <div className="grid gap-4 xl:grid-cols-2">{scorecards.map((innings) => <section key={innings.innings} className="rounded-xl border border-white/[.07] bg-white/[.02] p-3"><div className="flex flex-wrap items-baseline justify-between gap-2"><h3 className="text-sm font-bold">Innings {innings.innings} · {innings.battingTeam}</h3><p className="text-xs font-semibold text-lime">{innings.runs}/{innings.wickets} · {innings.overs} overs</p></div><div className="mt-3 overflow-x-auto"><table className="w-full min-w-96 text-left text-xs"><thead className="text-[10px] uppercase tracking-wider text-slate-500"><tr><th className="py-2 pr-3">Batter</th><th className="px-2 text-right">R</th><th className="px-2 text-right">B</th><th className="px-2 text-right">4s</th><th className="px-2 text-right">6s</th><th className="pl-2 text-right">SR</th></tr></thead><tbody className="divide-y divide-white/[.05]">{innings.batters.map((batter) => <tr key={batter.name}><th scope="row" className="py-2 pr-3 font-semibold text-slate-300">{batter.name}</th><td className="px-2 text-right tabular-nums">{batter.runs}</td><td className="px-2 text-right tabular-nums text-slate-400">{batter.ballsFaced}</td><td className="px-2 text-right tabular-nums text-slate-400">{batter.fours}</td><td className="px-2 text-right tabular-nums text-slate-400">{batter.sixes}</td><td className="pl-2 text-right tabular-nums text-slate-400">{Number(batter.strikeRate).toFixed(1)}</td></tr>)}</tbody></table></div><p className="mt-3 text-[11px] text-slate-500">Extras: {innings.extras.wides} wides · {innings.extras.noBalls} no-balls · {innings.extras.byes} byes · {innings.extras.legByes} leg-byes</p></section>)}</div> : <p className="rounded-xl bg-white/[.03] p-4 text-sm text-slate-400">The scorecard will fill in as deliveries are recorded.</p>}
+    </Panel>
     <div className="sr-only" role="status" aria-live="polite">{notice}</div>
     {formError && <div className="fixed inset-x-4 bottom-4 z-20 mx-auto max-w-xl rounded-xl border border-red-400/30 bg-[#351d1d] p-4 text-sm text-red-100 shadow-xl" role="alert">{formError}<button className="float-right ml-4 font-bold" aria-label="Dismiss message" onClick={() => setFormError('')}>×</button></div>}
   </div>;

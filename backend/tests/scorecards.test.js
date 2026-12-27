@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import express from 'express';
+import request from 'supertest';
+import { createMatchesRouter } from '../routes/matches.js';
+import { applyBallToScorecards } from '../../frontend/src/services/scorecards.mjs';
+
+test('scorecard endpoint derives innings, extras, and batter figures from persisted deliveries', async () => {
+  let pipeline;
+  const app = express();
+  app.use('/api/matches', createMatchesRouter({
+    MatchModel: {
+      findOne: () => ({ lean: async () => ({
+        matchId: 'demo', teamA: 'Comets', teamB: 'Meteors', innings: 2,
+        runs: 7, wickets: 1, legalBalls: 3, lastSeq: 12,
+        inningsScores: [{ innings: 1, team: 'Comets', runs: 145, wickets: 8, legalBalls: 120 }],
+      }) }),
+    },
+    BallModel: {
+      aggregate: async (value) => {
+        pipeline = value;
+        return [{
+          innings: [
+            { _id: 1, runs: 145, wickets: 8, legalBalls: 120, wides: 3, noBalls: 1, byes: 2, legByes: 0 },
+            { _id: 2, runs: 7, wickets: 1, legalBalls: 3, wides: 1, noBalls: 0, byes: 0, legByes: 0 },
+          ],
+          batters: [
+            { _id: { innings: 1, name: 'A. Sharma' }, runs: 82, ballsFaced: 61, fours: 8, sixes: 3 },
+            { _id: { innings: 2, name: 'R. Patel' }, runs: 6, ballsFaced: 3, fours: 1, sixes: 0 },
+          ],
+        }];
+      },
+    },
+    authenticate: (_request, _response, next) => next(),
+    simulateDelivery: async () => ({}),
+  }));
+
+  const response = await request(app).get('/api/matches/demo/scorecard');
+  assert.equal(response.status, 200);
+  assert.equal(pipeline[0].$match.matchId, 'demo');
+  assert.deepEqual(response.body.scorecards.map(({ innings, battingTeam, runs, wickets, overs }) => ({ innings, battingTeam, runs, wickets, overs })), [
+    { innings: 1, battingTeam: 'Comets', runs: 145, wickets: 8, overs: '20.0' },
+    { innings: 2, battingTeam: 'Meteors', runs: 7, wickets: 1, overs: '0.3' },
+  ]);
+  assert.deepEqual(response.body.scorecards[0].extras, { wides: 3, noBalls: 1, byes: 2, legByes: 0 });
+  assert.deepEqual(response.body.scorecards[0].batters[0], {
+    name: 'A. Sharma', runs: 82, ballsFaced: 61, fours: 8, sixes: 3, strikeRate: 134.4,
+  });
+  assert.equal(response.body.lastSeq, 12);
+});
+
+test('scorecard endpoint returns 404 for an unknown match', async () => {
+  const app = express();
+  app.use('/matches', createMatchesRouter({
+    MatchModel: { findOne: () => ({ lean: async () => null }) },
+    BallModel: { aggregate: async () => [] },
+    authenticate: (_request, _response, next) => next(),
+    simulateDelivery: async () => ({}),
+  }));
+  app.use((error, _request, response, _next) => response.status(error.status || 500).json({ error: error.code }));
+  const response = await request(app).get('/matches/missing/scorecard');
+  assert.equal(response.status, 404);
+  assert.equal(response.body.error, 'MATCH_NOT_FOUND');
+});
+
+test('frontend scorecard projection updates only from persisted live ball fields', () => {
+  const updated = applyBallToScorecards([], {
+    innings: 1, batter: 'A. Sharma', batterRuns: 4, runs: 5,
+    extras: { wide: 0, noBall: 1, bye: 0, legBye: 0 }, isLegal: false, wicket: null,
+    score: { teamA: 'Comets', teamB: 'Meteors' },
+  });
+  assert.deepEqual(updated[0], {
+    innings: 1, battingTeam: 'Comets', runs: 5, wickets: 0, legalBalls: 0, overs: '0.0',
+    extras: { wides: 0, noBalls: 1, byes: 0, legByes: 0 },
+    batters: [{ name: 'A. Sharma', runs: 4, ballsFaced: 1, fours: 1, sixes: 0, strikeRate: 400 }],
+  });
+});

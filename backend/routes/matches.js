@@ -9,6 +9,7 @@ import { createChatService } from '../services/chat.js';
 import { sharedChatRateLimiter } from '../services/chatRateLimiter.js';
 import { createAskMatchService } from '../services/askMatch.js';
 import { teamIdentifier } from '../services/scoring.js';
+import { createScorecardService } from '../services/scorecards.js';
 
 const matchIdPattern = /^[a-zA-Z0-9_-]{1,64}$/;
 
@@ -26,6 +27,7 @@ export function createMatchesRouter({
   moderator,
   chatSender = createChatService({ MatchModel, ChatModel, rateLimiter: chatRateLimiter, moderator }),
   askMatch = createAskMatchService({ MatchModel, BallModel }),
+  scorecardBuilder = createScorecardService({ MatchModel, BallModel }),
 }) {
   const router = Router();
 
@@ -67,6 +69,16 @@ export function createMatchesRouter({
       if (!match) return sendError(response, 404, 'MATCH_NOT_FOUND', 'Match not found');
       const balls = await BallModel.find({ matchId: id, seq: { $gt: since } }).sort({ seq: 1 }).lean();
       return response.json({ balls });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  router.get('/:id/scorecard', async (request, response, next) => {
+    const { id } = request.params;
+    if (!matchIdPattern.test(id)) return sendError(response, 400, 'INVALID_MATCH_ID', 'matchId must be 1 to 64 letters, digits, underscores, or hyphens');
+    try {
+      return response.json(await scorecardBuilder(id));
     } catch (error) {
       return next(error);
     }

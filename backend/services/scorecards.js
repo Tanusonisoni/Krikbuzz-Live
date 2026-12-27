@@ -1,0 +1,93 @@
+import { Ball } from '../models/ball.js';
+import { Match } from '../models/match.js';
+import { AppError } from './errors.js';
+
+export function createScorecardService({ MatchModel = Match, BallModel = Ball } = {}) {
+  return async function getScorecards(matchId) {
+    const match = await MatchModel.findOne({ matchId }).lean();
+    if (!match) throw new AppError(404, 'MATCH_NOT_FOUND', 'Match not found');
+
+    const [facts = {}] = await BallModel.aggregate([
+      { $match: { matchId } },
+      { $facet: {
+        innings: [
+          { $group: {
+            _id: '$innings',
+            runs: { $sum: '$runs' },
+            wickets: { $sum: { $cond: [{ $ne: ['$wicket', null] }, 1, 0] } },
+            legalBalls: { $sum: { $cond: ['$isLegal', 1, 0] } },
+            wides: { $sum: { $ifNull: ['$extras.wide', 0] } },
+            noBalls: { $sum: { $ifNull: ['$extras.noBall', 0] } },
+            byes: { $sum: { $ifNull: ['$extras.bye', 0] } },
+            legByes: { $sum: { $ifNull: ['$extras.legBye', 0] } },
+          } },
+          { $sort: { _id: 1 } },
+        ],
+        batters: [
+          { $group: {
+            _id: { innings: '$innings', name: '$batter' },
+            runs: { $sum: '$batterRuns' },
+            ballsFaced: { $sum: { $cond: [{ $eq: [{ $ifNull: ['$extras.wide', 0] }, 0] }, 1, 0] } },
+            fours: { $sum: { $cond: [{ $eq: ['$batterRuns', 4] }, 1, 0] } },
+            sixes: { $sum: { $cond: [{ $eq: ['$batterRuns', 6] }, 1, 0] } },
+          } },
+          { $sort: { '_id.innings': 1, runs: -1, '_id.name': 1 } },
+        ],
+      } },
+    ]);
+
+    const inningsByNumber = new Map((match.inningsScores ?? []).map((row) => [row.innings, {
+      innings: row.innings,
+      battingTeam: row.team,
+      runs: row.runs,
+      wickets: row.wickets,
+      legalBalls: row.legalBalls,
+      extras: { wides: 0, noBalls: 0, byes: 0, legByes: 0 },
+      batters: [],
+    }]));
+    for (const row of facts.innings ?? []) {
+      const innings = row._id;
+      inningsByNumber.set(innings, {
+        innings,
+        battingTeam: innings % 2 === 1 ? match.teamA : match.teamB,
+        runs: row.runs,
+        wickets: row.wickets,
+        legalBalls: row.legalBalls,
+        extras: { wides: row.wides, noBalls: row.noBalls, byes: row.byes, legByes: row.legByes },
+        batters: [],
+      });
+    }
+    if (!inningsByNumber.has(match.innings)) {
+      inningsByNumber.set(match.innings, {
+        innings: match.innings,
+        battingTeam: match.innings % 2 === 1 ? match.teamA : match.teamB,
+        runs: match.runs,
+        wickets: match.wickets,
+        legalBalls: match.legalBalls,
+        extras: { wides: 0, noBalls: 0, byes: 0, legByes: 0 },
+        batters: [],
+      });
+    }
+    for (const batter of facts.batters ?? []) {
+      const innings = inningsByNumber.get(batter._id.innings);
+      if (!innings) continue;
+      innings.batters.push({
+        name: batter._id.name,
+        runs: batter.runs,
+        ballsFaced: batter.ballsFaced,
+        fours: batter.fours,
+        sixes: batter.sixes,
+        strikeRate: batter.ballsFaced === 0 ? 0 : Math.round((batter.runs * 1000) / batter.ballsFaced) / 10,
+      });
+    }
+    const scorecards = [...inningsByNumber.values()]
+      .sort((left, right) => left.innings - right.innings)
+      .map((innings) => ({
+        ...innings,
+        overs: `${Math.floor(innings.legalBalls / 6)}.${innings.legalBalls % 6}`,
+      }));
+    return { matchId, lastSeq: match.lastSeq, scorecards };
+  };
+}
+
+export const getMatchScorecards = createScorecardService();

@@ -115,6 +115,32 @@ export function createMatchesRouter({
     }
   });
 
+  router.get('/:id/predictions/me', authenticate, requireRole('fan'), async (request, response, next) => {
+    const { id } = request.params;
+    if (!matchIdPattern.test(id)) return sendError(response, 400, 'INVALID_MATCH_ID', 'matchId must be 1 to 64 letters, digits, underscores, or hyphens');
+    try {
+      const match = await MatchModel.findOne({ matchId: id }).lean();
+      if (!match) return sendError(response, 404, 'MATCH_NOT_FOUND', 'Match not found');
+      const stored = await PredictionModel.find({ matchId: id, userId: request.user.id })
+        .sort({ innings: 1, over: 1 })
+        .lean();
+      const predictions = stored.map((prediction) => ({
+        id: String(prediction._id),
+        matchId: prediction.matchId,
+        innings: prediction.innings,
+        over: prediction.over,
+        bucket: prediction.bucket,
+        points: prediction.points,
+        actualRuns: prediction.actualRuns ?? null,
+        scoredAt: prediction.scoredAt ?? null,
+        createdAt: prediction.createdAt,
+      }));
+      return response.json({ predictions });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
   router.get('/:id/leaderboard', async (request, response, next) => {
     const { id } = request.params;
     if (!matchIdPattern.test(id)) return sendError(response, 400, 'INVALID_MATCH_ID', 'matchId must be 1 to 64 letters, digits, underscores, or hyphens');

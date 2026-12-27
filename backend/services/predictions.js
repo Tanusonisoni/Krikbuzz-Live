@@ -25,7 +25,7 @@ export async function scoreCompletedOver({ PredictionModel = Prediction, matchId
   for (const prediction of open) {
     await PredictionModel.updateOne(
       { _id: prediction._id, scoredAt: null },
-      { $set: { points: predictionPoints(prediction.bucket, runs), scoredAt: now() } },
+      { $set: { points: predictionPoints(prediction.bucket, runs), actualRuns: runs, scoredAt: now() } },
       { session },
     );
   }

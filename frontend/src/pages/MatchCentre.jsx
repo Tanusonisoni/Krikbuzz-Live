@@ -13,6 +13,19 @@ const appendChatOnce = (messages, message) => messages.some((item) => item.id ==
   ? messages
   : [...messages, message].slice(-40);
 
+function PredictionPanel({ user, match, nextOver, buckets, prediction, setPrediction, busy, submitPrediction, currentPrediction, currentOverLocked, myPredictions, predictionLocked }) {
+  const resultLabel = (item) => item.points === 10 ? 'Correct' : item.points === 3 ? 'Close' : 'Incorrect';
+  return <Panel title="Predict the next over" eyebrow="Make your call" action={<span className="rounded-full bg-white/[.06] px-2.5 py-1 text-[11px] text-slate-400">Innings {match.innings} · Over {nextOver}</span>}>
+    {!user ? <p className="text-sm text-slate-400"><Link className="font-bold text-lime hover:underline" to="/login">Log in</Link> to predict the next over.</p>
+      : user.role !== 'fan' ? <p className="text-sm text-slate-400">Predictions are available to fan accounts.</p>
+        : currentPrediction ? <div className="rounded-xl border border-lime/15 bg-lime/[.04] p-3"><p className="text-sm font-bold text-lime">Your prediction: {currentPrediction.bucket} runs · {predictionLocked(currentPrediction) ? 'locked' : 'saved'}</p>{currentPrediction.scoredAt && <p className="mt-1 text-xs text-slate-300">{resultLabel(currentPrediction)} · {currentPrediction.actualRuns === null ? 'actual total unavailable' : `${currentPrediction.actualRuns} actual runs`} · {currentPrediction.points} points</p>}</div>
+          : currentOverLocked ? <p className="rounded-xl bg-white/[.03] p-3 text-sm text-slate-400">This over has started. Predictions are locked.</p>
+            : match.status !== 'live' ? <p className="rounded-xl bg-white/[.03] p-3 text-sm text-slate-400">Predictions are closed for this match.</p>
+              : <form onSubmit={submitPrediction}><fieldset><legend className="mb-3 text-sm text-slate-400">Total runs in over {nextOver}</legend><div className="grid grid-cols-3 gap-2">{buckets.map((bucket) => <label key={bucket} className={`cursor-pointer rounded-xl border px-2 py-3 text-center text-sm font-bold transition ${prediction === bucket ? 'border-lime bg-lime/10 text-lime' : 'border-white/10 bg-white/[.025] text-slate-300 hover:border-white/25'}`}><input className="sr-only" type="radio" name="prediction" value={bucket} checked={prediction === bucket} onChange={() => setPrediction(bucket)} />{bucket} runs</label>)}</div></fieldset><button disabled={busy === 'prediction'} className="mt-4 rounded-xl bg-lime px-4 py-2.5 text-sm font-extrabold text-ink disabled:opacity-50">{busy === 'prediction' ? 'Saving…' : 'Lock in prediction'}</button></form>}
+    {user?.role === 'fan' && myPredictions.length > 0 && <div className="mt-4 border-t border-white/[.06] pt-3"><p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Recent predictions</p><ul className="mt-2 space-y-2">{myPredictions.slice(-5).reverse().map((item) => <li key={item.id} className="flex flex-wrap justify-between gap-x-3 text-xs"><span className="text-slate-300">Inn {item.innings} · over {item.over}: {item.bucket}</span><span className="text-slate-500">{item.scoredAt ? `${resultLabel(item)} · ${item.points} pts` : predictionLocked(item) ? 'Locked' : 'Saved'}</span></li>)}</ul></div>}
+  </Panel>;
+}
+
 export default function MatchCentre() {
   const { user, token } = useAuth();
   const [match, setMatch] = useState(null);
@@ -20,6 +33,8 @@ export default function MatchCentre() {
   const [scorecards, setScorecards] = useState([]);
   const scorecardSeq = useRef(0);
   const [leaderboard, setLeaderboard] = useState([]);
+  const [myPredictions, setMyPredictions] = useState([]);
+  const predictionRequest = useRef(0);
   const [connection, setConnection] = useState('connecting');
   const [loading, setLoading] = useState(true);
   const [pageError, setPageError] = useState('');
@@ -32,6 +47,16 @@ export default function MatchCentre() {
   const [answer, setAnswer] = useState('');
   const [busy, setBusy] = useState('');
 
+  const refreshPredictions = useCallback(async (matchId) => {
+    const requestId = ++predictionRequest.current;
+    try {
+      const { data } = await api.get(`/matches/${encodeURIComponent(matchId)}/predictions/me`);
+      if (requestId === predictionRequest.current) setMyPredictions(data.predictions || []);
+    } catch {
+      if (requestId === predictionRequest.current) setMyPredictions([]);
+    }
+  }, []);
+
   const applyEvent = useCallback((event) => {
     if (event.type === 'state') setMatch((old) => old ? { ...old, ...event.score } : event.score);
     if (event.type === 'ball') {
@@ -41,11 +66,17 @@ export default function MatchCentre() {
         scorecardSeq.current = event.seq;
         setScorecards((old) => applyBallToScorecards(old, event));
       }
+      const overCompleted = event.innings !== event.score?.innings
+        || event.score?.status === 'complete'
+        || (event.isLegal && event.score?.legalBalls % 6 === 0);
+      if (token && match?.matchId && overCompleted) {
+        void refreshPredictions(match.matchId);
+      }
     }
     if (event.type === 'commentary') setBalls((old) => old.map((item) => item.seq === event.seq ? { ...item, commentary: event.commentary } : item));
     if (event.type === 'chat' && event.chat) setChat((old) => appendChatOnce(old, event.chat));
     if (event.type === 'leaderboard') setLeaderboard(event.leaderboard || []);
-  }, []);
+  }, [match?.matchId, token, refreshPredictions]);
 
   useEffect(() => {
     let active = true;
@@ -75,18 +106,40 @@ export default function MatchCentre() {
   }, []);
 
   useEffect(() => {
+    if (!token || !match?.matchId) {
+      predictionRequest.current += 1;
+      setMyPredictions([]);
+      return undefined;
+    }
+    void refreshPredictions(match.matchId);
+    return () => { predictionRequest.current += 1; };
+  }, [token, match?.matchId, refreshPredictions]);
+
+  useEffect(() => {
     if (!token || !match?.matchId || !Number.isSafeInteger(match.lastSeq)) return undefined;
     const live = connectLiveMatch({ url: liveSocketUrl(match.matchId, match.lastSeq), token, initialSeq: match.lastSeq, onEvent: applyEvent, onStatus: setConnection });
     return () => live.close();
   }, [match?.matchId, token, applyEvent]);
 
   const nextOver = useMemo(() => Math.floor((match?.legalBalls || 0) / 6) + 1, [match?.legalBalls]);
+  const currentPrediction = myPredictions.find((item) => item.innings === match?.innings && item.over === nextOver);
+  const currentOverLocked = match?.lockedInnings === match?.innings && match?.lockedOver === nextOver;
+  const predictionLocked = (item) => item.scoredAt || match?.status === 'complete' || item.innings < match?.innings
+    || (item.innings === match?.innings && (item.over < nextOver || currentOverLocked));
   const statusLabel = match?.status === 'complete' ? 'MATCH COMPLETE' : match?.status === 'live' ? 'LIVE MATCH' : 'MATCH CENTRE';
 
   async function submitPrediction(event) {
-    event.preventDefault(); setFormError(''); setNotice(''); setBusy('prediction');
+    event.preventDefault();
+    if (user?.role !== 'fan' || match.status !== 'live' || currentPrediction || currentOverLocked) return;
+    setFormError(''); setNotice(''); setBusy('prediction');
     try {
-      await api.post(`/matches/${encodeURIComponent(match.matchId)}/predictions`, { innings: match.innings, over: nextOver, bucket: prediction });
+      const { data } = await api.post(`/matches/${encodeURIComponent(match.matchId)}/predictions`, { innings: match.innings, over: nextOver, bucket: prediction });
+      predictionRequest.current += 1;
+      setMyPredictions((old) => [...old.filter((item) => !(item.innings === data.innings && item.over === data.over)), {
+        id: String(data._id), matchId: data.matchId, innings: data.innings, over: data.over,
+        bucket: data.bucket, points: data.points ?? 0, actualRuns: data.actualRuns ?? null,
+        scoredAt: data.scoredAt ?? null, createdAt: data.createdAt,
+      }]);
       setNotice(`Prediction saved for over ${nextOver}.`);
     } catch (error) { setFormError(errorMessage(error)); }
     finally { setBusy(''); }
@@ -122,9 +175,7 @@ export default function MatchCentre() {
         <Panel title="Ball-by-ball" eyebrow="The latest action" action={<span className="text-xs text-slate-500">{balls.length} recent</span>}>
           {balls.length ? <ol className="divide-y divide-white/[.07]" aria-label="Recent deliveries">{balls.map((ball) => <li key={ball.seq} className="flex gap-3 py-3 first:pt-0 last:pb-0"><span className={`grid h-9 min-w-9 place-items-center rounded-xl text-xs font-black ${ball.wicket ? 'bg-red-400/15 text-red-300' : ball.runs >= 4 ? 'bg-lime/15 text-lime' : 'bg-white/[.07] text-white'}`}>{ball.wicket ? 'W' : ball.runs}</span><div className="min-w-0 flex-1"><div className="flex items-center justify-between gap-2"><p className="text-xs font-bold text-slate-300">{ball.innings}.{ball.over}.{ball.ball} <span className="font-normal text-slate-500">· seq {ball.seq}</span></p><span className="text-[10px] uppercase tracking-wider text-slate-500">{ball.wicket ? 'WICKET' : ball.runs === 4 ? 'FOUR' : ball.runs === 6 ? 'SIX' : ball.isLegal === false ? 'EXTRA' : 'RUN'}</span></div><p className="mt-1 text-sm leading-relaxed text-slate-400">{ball.commentary || 'Commentary is being prepared…'}</p></div></li>)}</ol> : <p className="rounded-xl bg-white/[.03] p-4 text-sm text-slate-400">Waiting for the first delivery…</p>}
         </Panel>
-        <Panel title="Predict the next over" eyebrow="Make your call" action={<span className="rounded-full bg-white/[.06] px-2.5 py-1 text-[11px] text-slate-400">Innings {match.innings} · Over {nextOver}</span>}>
-          {user ? <form onSubmit={submitPrediction}><fieldset><legend className="mb-3 text-sm text-slate-400">Total runs in over {nextOver}</legend><div className="grid grid-cols-3 gap-2">{buckets.map((bucket) => <label key={bucket} className={`cursor-pointer rounded-xl border px-2 py-3 text-center text-sm font-bold transition ${prediction === bucket ? 'border-lime bg-lime/10 text-lime' : 'border-white/10 bg-white/[.025] text-slate-300 hover:border-white/25'}`}><input className="sr-only" type="radio" name="prediction" value={bucket} checked={prediction === bucket} onChange={() => setPrediction(bucket)} />{bucket} runs</label>)}</div></fieldset><button disabled={busy === 'prediction' || match.status !== 'live'} className="mt-4 rounded-xl bg-lime px-4 py-2.5 text-sm font-extrabold text-ink disabled:opacity-50">{busy === 'prediction' ? 'Saving…' : 'Lock in prediction'}</button></form> : <p className="text-sm text-slate-400"><Link className="font-bold text-lime hover:underline" to="/login">Log in</Link> to predict the next over.</p>}
-        </Panel>
+        <PredictionPanel user={user} match={match} nextOver={nextOver} buckets={buckets} prediction={prediction} setPrediction={setPrediction} busy={busy} submitPrediction={submitPrediction} currentPrediction={currentPrediction} currentOverLocked={currentOverLocked} myPredictions={myPredictions} predictionLocked={predictionLocked} />
         <Panel title="Ask the Match" eyebrow="Grounded in the scorecard"><form onSubmit={ask} className="flex flex-col gap-2 sm:flex-row"><label className="sr-only" htmlFor="match-question">Ask a question about the match</label><input id="match-question" className="field flex-1" placeholder="How many overs have been completed?" maxLength={500} required value={question} onChange={(e) => setQuestion(e.target.value)} /><button disabled={busy === 'ask'} className="rounded-xl bg-white/10 px-4 py-3 text-sm font-bold text-white hover:bg-white/15 disabled:opacity-50">{busy === 'ask' ? 'Thinking…' : 'Ask'}</button></form>{answer && <p className="mt-3 rounded-xl border border-lime/20 bg-lime/[.06] p-3 text-sm text-lime-100" role="status">{answer}</p>}</Panel>
       </div>
       <div className="space-y-5">

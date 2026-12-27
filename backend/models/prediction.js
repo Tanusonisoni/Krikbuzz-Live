@@ -7,6 +7,7 @@ const predictionSchema = new mongoose.Schema({
   over: { type: Number, required: true, min: 1 },
   bucket: { type: String, enum: ['0-5', '6-10', '11+'], required: true },
   points: { type: Number, min: 0, default: 0, required: true },
+  actualRuns: { type: Number, min: 0, default: null },
   scoredAt: { type: Date, default: null },
 }, { timestamps: { createdAt: true, updatedAt: false } });
 

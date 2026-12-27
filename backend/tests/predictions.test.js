@@ -147,6 +147,7 @@ test('the first wide locks an over and scores that over if the innings ends mid-
   assert.equal(match.lockedInnings, 1);
   assert.equal(match.lockedOver, 6);
   assert.deepEqual(updates.map(({ update }) => update.$set.points), [3, 10, 3]);
+  assert.deepEqual(updates.map(({ update }) => update.$set.actualRuns), [9, 9, 9]);
   assert.equal(saved[0].score.innings, 2);
   assert.deepEqual(published.map((event) => event.type), ['ball', 'leaderboard']);
   assert.equal(published[1].leaderboard[0].points, 10);
@@ -197,7 +198,16 @@ test('prediction endpoint is fan-only and leaderboard returns the contract shape
       findOne: () => matchQuery({ matchId: 'demo', status: 'live' }),
     },
     BallModel: { find: () => ({ sort() { return this; }, lean: async () => [] }) },
-    PredictionModel: { aggregate: async () => [] },
+    PredictionModel: {
+      aggregate: async () => [],
+      find: (filter) => ({
+        sort() { return this; },
+        lean: async () => filter.userId === 'fan-id' ? [{
+          _id: 'prediction-id', matchId: 'demo', innings: 1, over: 1, bucket: '6-10',
+          points: 10, actualRuns: 8, scoredAt: new Date('2026-12-27T00:00:00.000Z'), createdAt: new Date('2026-12-26T23:00:00.000Z'),
+        }] : [],
+      }),
+    },
     UserModel: { collection: { name: 'users' }, findById: async (id) => users.get(id) },
     authenticate: createAuthenticate({ UserModel: { findById: async (id) => users.get(id) }, secret }),
     placePrediction: async (prediction) => prediction,
@@ -209,8 +219,16 @@ test('prediction endpoint is fan-only and leaderboard returns the contract shape
     .set('Authorization', `Bearer ${fanToken}`).send({ innings: 1, over: 1, bucket: '0-5' });
   assert.equal(fanResponse.status, 201);
   assert.deepEqual(fanResponse.body, { userId: 'fan-id', matchId: 'demo', innings: 1, over: 1, bucket: '0-5' });
+  const ownPredictions = await request(app).get('/matches/demo/predictions/me').set('Authorization', `Bearer ${fanToken}`);
+  assert.equal(ownPredictions.status, 200);
+  assert.deepEqual(ownPredictions.body.predictions, [{
+    id: 'prediction-id', matchId: 'demo', innings: 1, over: 1, bucket: '6-10', points: 10, actualRuns: 8,
+    scoredAt: '2026-12-27T00:00:00.000Z', createdAt: '2026-12-26T23:00:00.000Z',
+  }]);
   assert.equal((await request(app).post('/matches/demo/predictions')
     .set('Authorization', `Bearer ${adminToken}`).send({ innings: 1, over: 1, bucket: '0-5' })).status, 403);
+  assert.equal((await request(app).get('/matches/demo/predictions/me')
+    .set('Authorization', `Bearer ${adminToken}`)).status, 403);
   const leaderboard = await request(app).get('/matches/demo/leaderboard');
   assert.deepEqual(leaderboard.body, { leaderboard: [{ rank: 1, name: 'Fan', points: 10 }] });
 });

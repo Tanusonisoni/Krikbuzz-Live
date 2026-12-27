@@ -20,7 +20,9 @@ function score(seq) {
 function ball(seq) {
   return {
     type: 'ball', matchId: 'demo', seq, innings: 1, over: Math.floor((seq - 1) / 6) + 1,
-    ball: ((seq - 1) % 6) + 1, runs: seq % 7, wicket: null,
+    ball: ((seq - 1) % 6) + 1, batter: 'A. Sharma', batterRuns: seq % 4,
+    runs: seq % 7, extras: { wide: 0, noBall: 0, bye: 0, legBye: 0 }, isLegal: true,
+    wicket: null, createdAt: '2026-12-27T00:00:00.000Z',
     commentary: `Delivery ${seq}`, score: score(seq),
   };
 }
@@ -115,6 +117,21 @@ test('replay subscribes before history, buffers live traffic, repairs gaps, and 
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.deepEqual(received.messages.map((message) => message.seq), [3, 4, 5, 6, 7, 8, 9]);
     assert.equal(received.messages.every((message) => message.type === 'ball' && message.score.lastSeq === message.seq), true);
+    assert.deepEqual({
+      batter: received.messages[0].batter,
+      batterRuns: received.messages[0].batterRuns,
+      extras: received.messages[0].extras,
+      isLegal: received.messages[0].isLegal,
+      wicket: received.messages[0].wicket,
+      createdAt: received.messages[0].createdAt,
+    }, {
+      batter: 'A. Sharma',
+      batterRuns: 3,
+      extras: { wide: 0, noBall: 0, bye: 0, legBye: 0 },
+      isLegal: true,
+      wicket: null,
+      createdAt: '2026-12-27T00:00:00.000Z',
+    });
   } finally {
     await cleanup(context);
   }

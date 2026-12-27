@@ -140,10 +140,15 @@ export function attachMatchWebSocketServer(server, {
         innings: ball.innings,
         over: ball.over,
         ball: ball.ball,
+        batter: ball.batter,
+        batterRuns: ball.batterRuns,
         runs: ball.runs,
+        extras: ball.extras,
+        isLegal: ball.isLegal,
         wickets: ball.wicket ? 1 : 0,
         wicket: ball.wicket || null,
         commentary: ball.commentary,
+        createdAt: ball.createdAt,
         score,
       });
       if (delivered) cursor = ball.seq;

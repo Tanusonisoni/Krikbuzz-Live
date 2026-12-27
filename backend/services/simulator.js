@@ -1,5 +1,3 @@
-const batters = ['A. Sharma', 'R. Patel', 'M. Khan', 'S. Iyer', 'D. Singh', 'K. Rao'];
-
 function pick(values, random) {
   return values[Math.floor(random() * values.length)];
 }
@@ -17,15 +15,12 @@ export function generateDelivery(random = Math.random) {
   else if (roll < 0.19) wicket = pick(['bowled', 'caught', 'lbw', 'run out'], random);
   else batterRuns = pick([0, 1, 2, 3, 4, 6], random);
 
-  const batter = pick(batters, random);
   const runs = batterRuns + Object.values(extras).reduce((sum, value) => sum + value, 0);
-  const result = wicket ? `is out (${wicket})` : `adds ${runs} run${runs === 1 ? '' : 's'}`;
   return {
-    batter,
     batterRuns,
     extras,
     wicket,
-    commentary: `${batter} ${result}. Delivery total: ${runs}.`,
+    commentary: wicket ? `Wicket (${wicket}). Delivery total: ${runs}.` : `Delivery total: ${runs}.`,
   };
 }
 
@@ -39,7 +34,8 @@ export function startSimulator(record = async () => {}, { intervalMs = 1500, ran
       try {
         await record('demo', generateDelivery(random));
       } catch (error) {
-        onError(error);
+        if (error?.code === 'MATCH_NOT_LIVE') break;
+        if (!['BATTING_ROSTER_UNAVAILABLE', 'BATTING_ROSTER_EXHAUSTED', 'BATTER_UNAVAILABLE', 'INVALID_BATTING_STATE', 'BOWLING_ROSTER_UNAVAILABLE', 'BOWLING_ROSTER_EXHAUSTED', 'INVALID_BOWLING_STATE'].includes(error?.code)) onError(error);
       }
       if (stopped) break;
       await new Promise((resolve) => {

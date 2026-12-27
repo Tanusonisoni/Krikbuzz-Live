@@ -1,14 +1,4 @@
-const localBlockedTerms = [
-  /\bfuck(?:ing|ed|er|s)?\b/i,
-  /\bshit(?:ty|s)?\b/i,
-  /\bbitch(?:es)?\b/i,
-  /\basshole(?:s)?\b/i,
-  /\bslut(?:s|ty)?\b/i,
-];
-
-export function moderateLocally(text) {
-  return !localBlockedTerms.some((pattern) => pattern.test(text));
-}
+import { AppError } from './errors.js';
 
 export async function moderateChat(text, {
   apiKey = process.env.GEMINI_API_KEY,
@@ -17,11 +7,11 @@ export async function moderateChat(text, {
   timeoutMs = 2500,
   onFallback = (reason) => console.warn(`Gemini moderation fallback: ${reason}`),
 } = {}) {
-  const fallback = (reason) => {
+  const unavailable = (reason) => {
     onFallback(reason);
-    return { allowed: moderateLocally(text), source: 'local-fallback' };
+    throw new AppError(503, 'CHAT_MODERATION_UNAVAILABLE', 'Chat moderation is temporarily unavailable; message was not posted');
   };
-  if (!apiKey || !model || typeof fetchImpl !== 'function') return fallback('credentials or fetch unavailable');
+  if (!apiKey || !model || typeof fetchImpl !== 'function') return unavailable('credentials or fetch unavailable');
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -35,14 +25,15 @@ export async function moderateChat(text, {
         generationConfig: { temperature: 0, responseMimeType: 'application/json' },
       }),
     });
-    if (!response.ok) return fallback(`Gemini returned HTTP ${response.status}`);
+    if (!response.ok) return unavailable(`Gemini returned HTTP ${response.status}`);
     const payload = await response.json();
     const output = payload.candidates?.[0]?.content?.parts?.map((part) => part.text || '').join('').trim();
     const verdict = JSON.parse(output);
-    if (typeof verdict.abusive !== 'boolean') return fallback('Gemini returned an invalid moderation result');
+    if (typeof verdict.abusive !== 'boolean') return unavailable('Gemini returned an invalid moderation result');
     return { allowed: !verdict.abusive, source: 'gemini' };
   } catch (error) {
-    return fallback(error.name === 'AbortError' ? 'Gemini request timed out' : 'Gemini request failed');
+    if (error instanceof AppError) throw error;
+    return unavailable(error.name === 'AbortError' ? 'Gemini request timed out' : 'Gemini request failed');
   } finally {
     clearTimeout(timer);
   }

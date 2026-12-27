@@ -43,7 +43,8 @@ The frontend runs at `http://localhost:5173`; the API defaults to
 production frontend build. The Vite build fails if this value is missing, so a
 deployed client cannot silently point back to localhost. `GEMINI_API_KEY` and
 `GEMINI_MODEL` enable Gemini features; without them, delivery commentary stays
-on the persisted template and chat moderation uses the local fallback. The
+on the persisted template. Chat moderation fails closed if its Gemini provider
+is unavailable, so messages are not saved or broadcast. The
 backend requires `MONGODB_URI` and `JWT_SECRET`; production also requires
 `CLIENT_URL` and `REDIS_URL`.
 
@@ -69,14 +70,17 @@ create fan accounts only. Never commit `.env` or production secrets.
 
 ## API and live feed
 
-- `GET /health` returns `{"status":"ok"}`.
-- `POST /auth/signup` and `POST /auth/login` return a JWT and public user.
-- `GET /matches` includes the `demo` match; `GET /matches/:id/balls?since=N`
+- `GET /api/health` returns `{"status":"ok"}`.
+- `POST /api/auth/signup` and `POST /api/auth/login` return a JWT and public user.
+- `GET /api/matches` includes the `demo` match; `GET /api/matches/:id/balls?since=N`
   returns ascending deliveries with `seq > N`.
-- Fan-only endpoints: `POST /matches/:id/predictions`,
-  `POST /matches/:id/chat`. `GET /matches/:id/leaderboard` and
-  `POST /matches/:id/ask` are available without a session.
-- `POST /matches/:id/simulate` requires an admin token.
+- Fan-only endpoints: `POST /api/matches/:id/predictions`,
+  `POST /api/matches/:id/chat`. `GET /api/matches/:id/leaderboard` and
+  `POST /api/matches/:id/ask` are available without a session.
+- `POST /api/matches/:id/simulate`, `PUT /api/matches/:id/teams`, and
+  `PUT /api/matches/:id/lineup/:innings` require an admin token. Team changes
+  are accepted only before the first delivery. A 20-over innings needs at
+  least five configured bowlers; no player identities are generated.
 - WebSocket endpoint: `/ws/matches/:id?since=N`. Production clients must use
   `wss://` through the HTTPS API origin.
 
@@ -188,6 +192,15 @@ local run. This run had no Redis and does not verify multi-instance fan-out or
 a cloud deployment. Do not use the Locust driver against production data
 without intending to create simulated balls.
 
+## Evaluation documents
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [API documentation](docs/API_DOCUMENTATION.md)
+- [WebSocket replay and reconnect](docs/WEBSOCKET_DOCUMENTATION.md)
+- [Test report and service-dependent checks](docs/TEST_REPORT.md)
+- [Evaluation walkthrough and verified reference XI](docs/EVALUATION_WALKTHROUGH.md)
+- [Final submission audit](docs/FINAL_SUBMISSION_AUDIT.md)
+
 ## Scaling note: 100,000 fans
 
 At 100,000 connected fans, WebSocket fan-out and per-instance socket memory
@@ -200,7 +213,11 @@ load-tested horizontal API tier, partitioned/managed realtime fan-out, Redis
 capacity and channel sharding, backpressure monitoring, and replay throttling.
 The 50-client target has only been measured in a single-instance local run, so
 this is an architectural risk assessment rather than a 100,000-client benchmark
-claim.
+claim. A disposable local MongoDB replica-set API integration verified admin
+login, saving/retrieving both XI rosters, backend restart persistence, and
+simulator resumption. It did not access the configured Atlas database. The
+saved first and second innings rosters recur for odd/even innings in the
+perpetual demo unless an exact future innings roster is set.
 
 ## Verification checklist
 
@@ -213,22 +230,23 @@ marked manual or not run. Test names refer to the files in `backend/tests/`.
 | Signup/login, password hash, public signup role, JWT role check | `auth.test.js` | PASS |
 | Admin seed hash/idempotency/refuses fan promotion | `seedAdmin.test.js` | PASS |
 | Demo match and ascending `seq > since` history | `matches.test.js` | PASS |
-| MongoDB demo-match upsert and API startup | Local replica set startup; `/matches` succeeded for 50 Locust users | PASS |
+| MongoDB demo-match upsert and API startup | Disposable local replica set; admin login, roster save/read, backend restart, delivery identity and simulator resume integration | PASS locally; configured Atlas pending |
 | Extras, legal balls, overs, run rate, innings rollover, sequence persistence | `matches.test.js` scoring and delivery tests | PASS |
 | Simulator output, repeat interval and stop | `matches.test.js` | PASS |
+| Persistent striker/non-striker rotation, dismissal handling, active bowler rotation, T20 quota and innings roster changes | `matches.test.js` lifecycle tests; admin-only lineup API/UI; disposable MongoDB restart integration | PASS for configured roster behavior; existing history is not relabeled |
+| Batting dismissals, persisted bowling figures and completed partnerships | `scorecards.test.js`, persisted match/ball projection | PASS for available persisted data; old records without player identities remain incomplete |
+| Ask the Match partnership answer/refusal | `ai.test.js` persisted partnership facts | PASS for available persisted match data; unsupported or missing data is refused |
+| Admin simulator control, lineup configuration and role authorization | Admin page reads status, changes pre-delivery team names, configures lineups and calls protected simulate endpoint; tests and local API integration | PASS |
 | Prediction lock, duplicate, all bucket scores, idempotent scoring and leaderboard | `predictions.test.js` | PASS |
 | Chat validation, rate limit, moderation fallback, persist-before-broadcast, fan role | `chat.test.js` | PASS |
 | WebSocket replay/live interleaving, gap repair, order, de-duplication and state-only connect | `webSocket.test.js`, `liveSocketClient.test.js` | PASS |
-| Redis Pub/Sub bridge and simulator lease handoff/loss | `redis.test.js` with injected Redis clients | PASS (unit/injected; no live two-instance run) |
+| Redis Pub/Sub bridge and simulator lease handoff/loss | `redis.test.js` with injected Redis clients | PASS in unit tests; live two-instance check BLOCKED/PENDING |
 | AI prompt grounding, numeric validation, refusal, async commentary fallback, summary | `ai.test.js` with injected generators/models | PASS (no live Gemini/MongoDB run) |
-| Frontend compile and production bundle | `VITE_API_URL=http://localhost:3000 npm run build --prefix frontend` | PASS |
+| Frontend compile and production bundle | `VITE_API_URL=https://api.example.test npm run build --prefix frontend` | PASS (108 modules) |
 | Dependency advisories | `npm audit` in frontend | PASS, 0 known vulnerabilities at check time |
 | Locust harness imports and registers a user class | `locust -f loadtest/locustfile.py --list` with Locust 2.48.0 | PASS |
-| Keyboard/accessibility and live status UI | Source includes labels, focus-visible styles, and polite status regions | MANUAL REVIEW; no browser screen-reader run |
+| Keyboard/accessibility and live status UI | Source includes labels, focus-visible styles, and polite status regions | BLOCKED/PENDING browser review |
 | 50-client load target (p50/p95/max, missing/duplicate, replay) | 20-second Locust run; 450 delivery/client samples | PASS locally: p50 23.50 ms, p95 30.74 ms, max 34.50 ms; 0 missing, 0 duplicate; replay 50/50 |
-| Render/Vercel deployment and non-sleeping runtime | Blueprint/config review only | NOT DEPLOYED; paid Render is required for no idle sleep |
+| Render/Vercel deployment and non-sleeping runtime | Blueprint/config review only | BLOCKED/PENDING; not deployed |
 
-The current unfinished verification items are a live two-instance Redis test,
-real MongoDB/Atlas and Gemini checks, browser-level accessibility review, and
-deployment smoke checks. The 50-client result above is local only. The
-deployment templates are prepared but no service has been published.
+The reference XI and setup commands are documented in the evaluation walkthrough. Both rosters were saved and retrieved through the admin API against a disposable local MongoDB replica set; backend restart persistence and simulator resumption passed. The configured Atlas database was not accessed. Historical records cannot gain bowling or partnership details that were never stored. Live two-instance Redis, configured Atlas, live Gemini, browser accessibility, and deployment smoke checks remain BLOCKED/PENDING until tested against those services. The 50-client test result above is local only. No service has been published.

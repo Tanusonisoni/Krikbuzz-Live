@@ -5,8 +5,9 @@ import { connectLiveMatch } from '../../frontend/src/services/liveSocket.mjs';
 class FakeWebSocket {
   static instances = [];
 
-  constructor(url) {
+  constructor(url, protocols) {
     this.url = url;
+    this.protocols = protocols;
     this.readyState = 0;
     this.closed = [];
     FakeWebSocket.instances.push(this);
@@ -34,6 +35,7 @@ test('client deduplicates balls, resumes from the last seq with backoff, and cat
   const received = [];
   const connection = connectLiveMatch({
     url: 'ws://localhost:3000/ws/matches/demo',
+    token: 'signed-test-token',
     WebSocketImpl: FakeWebSocket,
     onEvent: (event) => received.push(event),
     setTimer: (callback, delay) => { const timer = { callback, delay }; timers.push(timer); return timer; },
@@ -43,6 +45,7 @@ test('client deduplicates balls, resumes from the last seq with backoff, and cat
   });
 
   const first = FakeWebSocket.instances[0];
+  assert.deepEqual(first.protocols, ['krikbuzz-live', 'bearer.signed-test-token']);
   first.open();
   first.receive({ type: 'state', score: { lastSeq: 5 } });
   first.receive({ type: 'ball', seq: 5 });

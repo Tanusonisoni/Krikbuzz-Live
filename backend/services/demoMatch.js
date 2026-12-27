@@ -4,12 +4,22 @@ export async function ensureDemoMatch(MatchModel = Match) {
   return MatchModel.findOneAndUpdate(
     { matchId: 'demo' },
     {
-      $set: { status: 'live' },
+      // Keep the demo perpetual and never revive a match explicitly marked complete.
+      $set: {
+        inningsLimit: 0,
+      },
       $setOnInsert: {
         matchId: 'demo',
-        teamA: 'Chennai Comets',
-        teamB: 'Mumbai Meteors',
+        teamA: 'Australia',
+        teamB: 'India',
+        teamAId: 'australia',
+        teamBId: 'india',
+        battingTeam: 'Australia',
+        bowlingTeam: 'India',
+        target: null,
         innings: 1,
+        inningsScores: [],
+        result: null,
         runs: 0,
         wickets: 0,
         legalBalls: 0,

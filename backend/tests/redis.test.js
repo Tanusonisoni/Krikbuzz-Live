@@ -105,9 +105,11 @@ test('Redis lease allows one simulator leader and hands leadership off after rel
   assert.equal(active, 0);
 });
 
-test('losing Redis lease stops the current simulator before retrying', async () => {
+test('losing Redis lease stops the current simulator before retrying', { timeout: 1_000 }, async () => {
   let stopCalls = 0;
   let renewal = 0;
+  let resolveStopped;
+  const stopped = new Promise((resolve) => { resolveStopped = resolve; });
   const redisClient = {
     async set() { return 'OK'; },
     async eval(script) {
@@ -117,11 +119,11 @@ test('losing Redis lease stops the current simulator before retrying', async () 
   };
   const stop = startRedisSimulatorCoordinator(redisClient, async () => {}, {
     lockTtlMs: 50, renewEveryMs: 4, retryEveryMs: 4,
-    makeSimulator: () => async () => { stopCalls += 1; },
+    makeSimulator: () => async () => { stopCalls += 1; resolveStopped(); },
     onError: (error) => { throw error; },
   });
   try {
-    await new Promise((resolve) => setTimeout(resolve, 14));
+    await stopped;
     assert.equal(stopCalls, 1);
   } finally {
     await stop();

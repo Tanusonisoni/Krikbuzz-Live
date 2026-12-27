@@ -15,6 +15,7 @@ import {
   isLegalDelivery,
   scoreSnapshot,
   advancePlayerState,
+  nextBowlerSelection,
 } from './scoring.js';
 
 const extrasKeys = ['wide', 'noBall', 'bye', 'legBye'];
@@ -110,15 +111,36 @@ export function createDeliveryService({
         const match = await MatchModel.findOne({ matchId }).session(session).lean();
         if (!match) throw new AppError(404, 'MATCH_NOT_FOUND', 'Match not found');
         if (match.status !== 'live') throw new AppError(409, 'MATCH_NOT_LIVE', 'Match is not live');
-        const roster = match.inningsRosters?.find((item) => item.innings === match.innings) ?? match;
-        const stateMatch = { ...match, battingOrder: roster.battingOrder, bowlingOrder: roster.bowlingOrder };
-        const availableBatters = (roster.battingOrder ?? []).filter((name) => !(match.dismissedBatters ?? []).includes(name));
+        const configuredRosters = match.inningsRosters ?? [];
+        const recurringDemoRoster = match.matchId === 'demo' && match.inningsLimit === 0
+          ? configuredRosters.find((item) => item.innings === (match.innings % 2 === 1 ? 1 : 2))
+          : null;
+        const roster = configuredRosters.find((item) => item.innings === match.innings) ?? recurringDemoRoster ?? match;
+        const battingOrder = [...new Set((roster.battingOrder ?? []).filter((name) => typeof name === 'string' && name.trim()).map((name) => name.trim()))];
+        if (battingOrder.length < 2) throw new AppError(409, 'BATTING_ROSTER_UNAVAILABLE', 'At least two configured batters are required for this innings');
+        const dismissedBatters = new Set(match.dismissedBatters ?? []);
+        if ((match.striker && (!battingOrder.includes(match.striker) || dismissedBatters.has(match.striker)))
+          || (match.nonStriker && (!battingOrder.includes(match.nonStriker) || dismissedBatters.has(match.nonStriker)))
+          || (match.striker && match.nonStriker && match.striker === match.nonStriker)) {
+          throw new AppError(409, 'INVALID_BATTING_STATE', 'The active batting pair is not valid for this innings roster');
+        }
+        const bowlingOrder = [...new Set((roster.bowlingOrder ?? []).filter((name) => typeof name === 'string' && name.trim()).map((name) => name.trim()))];
+        const oversLimit = match.oversLimit ?? 20;
+        const minimumBowlers = oversLimit === 20 ? 5 : (oversLimit > 1 ? 2 : 1);
+        if (bowlingOrder.length < minimumBowlers) {
+          throw new AppError(409, 'BOWLING_ROSTER_UNAVAILABLE', `This innings requires at least ${minimumBowlers} configured bowlers`);
+        }
+        const currentBowlingIndex = Number.isSafeInteger(match.bowlingIndex) ? match.bowlingIndex : 0;
+        const currentBowler = match.activeBowler ?? bowlingOrder[currentBowlingIndex] ?? null;
+        if (!currentBowler || !bowlingOrder.includes(currentBowler)) {
+          throw new AppError(409, 'INVALID_BOWLING_STATE', 'The active bowler is not present in this innings bowling order');
+        }
+        const stateMatch = { ...match, battingOrder, bowlingOrder, activeBowler: currentBowler, bowlingIndex: bowlingOrder.indexOf(currentBowler) };
+        const availableBatters = battingOrder.filter((name) => !dismissedBatters.has(name));
         if (!match.striker && (match.dismissedBatters?.length ?? 0) > 0 && availableBatters.length === 0) {
           throw new AppError(409, 'BATTING_ROSTER_EXHAUSTED', 'No configured batter is available to enter');
         }
-        if (!match.striker && !availableBatters[0] && !delivery.batter) {
-          throw new AppError(409, 'BATTER_UNAVAILABLE', 'A real striker or configured batting order is required');
-        }
+        if (!match.striker && availableBatters.length < 2) throw new AppError(409, 'BATTING_ROSTER_EXHAUSTED', 'Two eligible batters are required to start the innings');
 
         const { over, ball } = deliveryCoordinates(match.legalBalls);
         let savedOverRuns = match.currentOverRuns;
@@ -128,15 +150,33 @@ export function createDeliveryService({
         }
         const resolvedDelivery = {
           ...delivery,
-          batter: match.striker ?? availableBatters[0] ?? delivery.batter,
-          bowler: match.activeBowler ?? roster.bowlingOrder?.[match.bowlingIndex ?? 0] ?? delivery.bowler ?? null,
+          batter: match.striker ?? availableBatters[0],
+          bowler: currentBowler,
         };
         if (resolvedDelivery.wicket) resolvedDelivery.dismissedBatter = delivery.dismissedBatter ?? resolvedDelivery.batter;
         const overRuns = savedOverRuns + resolvedDelivery.runs;
         const next = applyDelivery(match, resolvedDelivery);
         const inningsEnded = next.completedInnings !== null;
         const overCompleted = inningsEnded || (resolvedDelivery.isLegal && (match.legalBalls + 1) % 6 === 0);
-        let playerState = advancePlayerState(stateMatch, resolvedDelivery, { overCompleted });
+        let nextBowler = null;
+        if (overCompleted && !inningsEnded) {
+          const priorBalls = await BallModel.find({ matchId, innings: match.innings }).session(session).lean();
+          const overAssignments = new Map();
+          for (const priorBall of priorBalls) {
+            if (typeof priorBall.bowler !== 'string' || !priorBall.bowler.trim()) continue;
+            const assigned = overAssignments.get(priorBall.over) ?? new Set();
+            assigned.add(priorBall.bowler.trim());
+            overAssignments.set(priorBall.over, assigned);
+          }
+          const currentOverAssignments = overAssignments.get(over) ?? new Set();
+          currentOverAssignments.add(resolvedDelivery.bowler);
+          overAssignments.set(over, currentOverAssignments);
+          const oversByBowler = new Map();
+          for (const assigned of overAssignments.values()) for (const name of assigned) oversByBowler.set(name, (oversByBowler.get(name) ?? 0) + 1);
+          nextBowler = nextBowlerSelection(bowlingOrder, currentBowler, stateMatch.bowlingIndex, oversByBowler, oversLimit);
+          if (!nextBowler) throw new AppError(409, 'BOWLING_ROSTER_EXHAUSTED', 'No eligible configured bowler remains for the next over');
+        }
+        let playerState = advancePlayerState(stateMatch, resolvedDelivery, { overCompleted, nextBowler });
         if (next.innings !== match.innings) {
           playerState = {
             striker: null, nonStriker: null, dismissedBatters: [], nextBatterIndex: 0,

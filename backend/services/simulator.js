@@ -35,7 +35,7 @@ export function startSimulator(record = async () => {}, { intervalMs = 1500, ran
         await record('demo', generateDelivery(random));
       } catch (error) {
         if (error?.code === 'MATCH_NOT_LIVE') break;
-        if (error?.code !== 'BATTING_ROSTER_EXHAUSTED' && error?.code !== 'BATTER_UNAVAILABLE') onError(error);
+        if (!['BATTING_ROSTER_UNAVAILABLE', 'BATTING_ROSTER_EXHAUSTED', 'BATTER_UNAVAILABLE', 'INVALID_BATTING_STATE', 'BOWLING_ROSTER_UNAVAILABLE', 'BOWLING_ROSTER_EXHAUSTED', 'INVALID_BOWLING_STATE'].includes(error?.code)) onError(error);
       }
       if (stopped) break;
       await new Promise((resolve) => {

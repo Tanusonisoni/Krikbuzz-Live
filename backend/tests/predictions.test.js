@@ -108,6 +108,8 @@ test('the first wide locks an over and scores that over if the innings ends mid-
     matchId: 'demo', teamA: 'A', teamB: 'B', status: 'live', innings: 1,
     runs: 99, wickets: 9, legalBalls: 35, currentOverRuns: 8, lastSeq: 35,
     oversLimit: 20, lockedInnings: 1, lockedOver: 5, predictionRevision: 2,
+    battingOrder: ['A. Sharma', 'R. Patel'],
+    bowlingOrder: ['Bowler A', 'Bowler B', 'Bowler C', 'Bowler D', 'Bowler E'],
   };
   const saved = [];
   const updates = [];

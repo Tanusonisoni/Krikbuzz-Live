@@ -13,6 +13,7 @@ import {
   deliveryCoordinates,
   deliveryTotal,
   isLegalDelivery,
+  nextBowlerSelection,
   runRate,
   scoreSnapshot,
 } from '../services/scoring.js';
@@ -140,6 +141,7 @@ test('demo match seeding is an idempotent upsert with the required identifier an
   assert.equal(observed[0].matchId, 'demo');
   const insertDefaults = { ...expected };
   delete insertDefaults.status;
+  delete insertDefaults.inningsLimit;
   assert.deepEqual(observed[1].$setOnInsert, insertDefaults);
   assert.deepEqual(observed[1].$set, { inningsLimit: 0 });
   assert.equal(observed[2].upsert, true);
@@ -152,6 +154,15 @@ test('scoring counts extras in total runs while wides and no-balls do not advanc
   assert.equal(isLegalDelivery({ bye: 2 }), true);
   assert.throws(() => deliveryTotal(0, { wide: 1, noBall: 1 }), /both a wide and a no-ball/);
   assert.deepEqual(deliveryCoordinates(14), { over: 3, ball: 3 });
+});
+
+test('bowler selection is deterministic, skips consecutive overs, and enforces the T20 four-over quota', () => {
+  const order = ['A', 'B', 'C', 'D', 'E'];
+  assert.deepEqual(nextBowlerSelection(order, 'A', 0, new Map(), 20), { name: 'B', index: 1 });
+  assert.deepEqual(nextBowlerSelection(order, 'E', 4, new Map([['A', 4], ['B', 4], ['C', 3], ['D', 2], ['E', 3]]), 20), { name: 'C', index: 2 });
+  assert.equal(nextBowlerSelection(order, 'A', 0, new Map(order.map((name) => [name, 4])), 20), null);
+  assert.deepEqual(nextBowlerSelection(['A', 'B', 'C'], 'A', 0, new Map([['B', 4], ['C', 4]]), 10), { name: 'B', index: 1 });
+  assert.equal(nextBowlerSelection(['A'], 'A', 0, new Map(), 20), null);
 });
 
 test('persistent player state rotates, preserves a bowler for the over, and replaces a dismissed batter', () => {
@@ -219,7 +230,7 @@ test('delivery service allocates increasing sequence numbers and commits ball pl
   let match = {
     matchId: 'demo', teamA: 'A', teamB: 'B', status: 'live', innings: 1,
     runs: 4, wickets: 0, legalBalls: 5, currentOverRuns: 4, lastSeq: 7, oversLimit: 20,
-    battingOrder: ['A. Sharma', 'R. Patel', 'M. Khan'], bowlingOrder: ['Bowler A', 'Bowler B'],
+    battingOrder: ['A. Sharma', 'R. Patel', 'M. Khan'], bowlingOrder: ['Bowler A', 'Bowler B', 'Bowler C', 'Bowler D', 'Bowler E'],
     striker: 'A. Sharma', nonStriker: 'R. Patel', activeBowler: 'Bowler A', bowlingIndex: 0,
   };
   const savedBalls = [];
@@ -232,6 +243,10 @@ test('delivery service allocates increasing sequence numbers and commits ball pl
     },
   };
   const BallModel = {
+    find: (filter) => ({
+      session() { return this; },
+      lean: async () => savedBalls.filter((saved) => saved.matchId === filter.matchId && saved.innings === filter.innings),
+    }),
     async create([ball]) {
       const saved = { ...ball, toObject() { return { ...ball }; } };
       savedBalls.push(saved);
@@ -267,6 +282,129 @@ test('delivery service allocates increasing sequence numbers and commits ball pl
   assert.deepEqual([match.striker, match.nonStriker, match.dismissedBatters], ['M. Khan', 'A. Sharma', ['R. Patel']]);
   await service('demo', { batter: 'R. Patel', batterRuns: 1, extras: {}, wicket: null, commentary: 'One run.' });
   assert.equal(savedBalls[3].batter, 'M. Khan');
+});
+
+test('delivery service holds the bowler through wides and no-balls, then selects an eligible bowler after six legal balls', async () => {
+  let match = {
+    matchId: 'demo', teamA: 'Australia', teamB: 'India', status: 'live', innings: 1,
+    inningsLimit: 0, runs: 0, wickets: 0, legalBalls: 4, currentOverRuns: 0, lastSeq: 4, oversLimit: 20,
+    battingOrder: ['Steven Smith', 'Matthew Short', 'Josh Inglis'],
+    bowlingOrder: ['Arshdeep Singh', 'Prasidh Krishna', 'Mukesh Kumar', 'Ravi Bishnoi', 'Axar Patel'],
+    striker: 'Steven Smith', nonStriker: 'Matthew Short', activeBowler: 'Arshdeep Singh', bowlingIndex: 0,
+  };
+  const savedBalls = [];
+  const service = createDeliveryService({
+    MatchModel: {
+      findOne: () => ({ session: () => ({ lean: async () => ({ ...match }) }) }),
+      findOneAndUpdate(filter, update) {
+        if (filter.lastSeq !== match.lastSeq) return null;
+        match = { ...match, ...update.$set, lastSeq: match.lastSeq + update.$inc.lastSeq };
+        return { ...match };
+      },
+    },
+    BallModel: {
+      find: (filter) => ({ session() { return this; }, lean: async () => savedBalls.filter((item) => item.matchId === filter.matchId && item.innings === filter.innings) }),
+      async create([ball]) { savedBalls.push({ ...ball }); return [ball]; },
+    },
+    PredictionModel: noPredictions,
+    leaderboardBuilder: async () => [],
+    summaryJobs: { enqueue() {} },
+    startSession: async () => ({ withTransaction: async (work) => work(), endSession: async () => {} }),
+  });
+  const record = (extras) => service('demo', { batterRuns: 0, extras, wicket: null, commentary: 'Test delivery.' });
+  await record({ wide: 1 });
+  await record({ noBall: 1 });
+  await record({});
+  await record({});
+  assert.equal(match.legalBalls, 6);
+  assert.equal(match.activeBowler, 'Prasidh Krishna');
+  await record({});
+  assert.deepEqual(savedBalls.map((item) => item.bowler), [
+    'Arshdeep Singh', 'Arshdeep Singh', 'Arshdeep Singh', 'Arshdeep Singh', 'Prasidh Krishna',
+  ]);
+  assert.equal(savedBalls[0].isLegal, false);
+  assert.equal(savedBalls[1].isLegal, false);
+});
+
+test('delivery service derives the T20 quota from persisted over assignments and skips exhausted bowlers', async () => {
+  let match = {
+    matchId: 'demo', teamA: 'Australia', teamB: 'India', status: 'live', innings: 1, inningsLimit: 0,
+    runs: 0, wickets: 0, legalBalls: 29, currentOverRuns: 0, lastSeq: 29, oversLimit: 20,
+    battingOrder: ['Steven Smith', 'Matthew Short'],
+    bowlingOrder: ['Arshdeep Singh', 'Prasidh Krishna', 'Mukesh Kumar', 'Ravi Bishnoi', 'Axar Patel'],
+    striker: 'Steven Smith', nonStriker: 'Matthew Short', activeBowler: 'Axar Patel', bowlingIndex: 4,
+  };
+  const history = [];
+  for (let over = 1; over <= 4; over += 1) for (let ball = 1; ball <= 6; ball += 1) history.push({ matchId: 'demo', innings: 1, over, bowler: 'Arshdeep Singh' });
+  for (let ball = 1; ball <= 5; ball += 1) history.push({ matchId: 'demo', innings: 1, over: 5, bowler: 'Axar Patel' });
+  const service = createDeliveryService({
+    MatchModel: {
+      findOne: () => ({ session: () => ({ lean: async () => ({ ...match }) }) }),
+      findOneAndUpdate(filter, update) {
+        if (filter.lastSeq !== match.lastSeq) return null;
+        match = { ...match, ...update.$set, lastSeq: match.lastSeq + update.$inc.lastSeq };
+        return { ...match };
+      },
+    },
+    BallModel: {
+      find: (filter) => ({ session() { return this; }, lean: async () => history.filter((item) => item.matchId === filter.matchId && item.innings === filter.innings) }),
+      async create([ball]) { history.push(ball); return [ball]; },
+    },
+    PredictionModel: noPredictions,
+    leaderboardBuilder: async () => [],
+    summaryJobs: { enqueue() {} },
+    startSession: async () => ({ withTransaction: async (work) => work(), endSession: async () => {} }),
+  });
+  const result = await service('demo', { batterRuns: 0, extras: {}, wicket: null, commentary: 'Over ends.' });
+  assert.equal(result.ball.bowler, 'Axar Patel');
+  assert.equal(match.activeBowler, 'Prasidh Krishna');
+});
+
+test('delivery service refuses missing batting or bowling rosters without persisting a delivery', async () => {
+  let creates = 0;
+  const match = { matchId: 'demo', status: 'live', innings: 1, runs: 0, wickets: 0, legalBalls: 0, lastSeq: 0, oversLimit: 20 };
+  const service = createDeliveryService({
+    MatchModel: { findOne: () => ({ session: () => ({ lean: async () => match }) }) },
+    BallModel: { async create() { creates += 1; return []; } },
+    PredictionModel: noPredictions,
+    startSession: async () => ({ withTransaction: async (work) => work(), endSession: async () => {} }),
+  });
+  await assert.rejects(service('demo', { batter: 'Unconfigured', bowler: 'Unconfigured', batterRuns: 0, extras: {}, wicket: null, commentary: 'No roster.' }), (error) => error.code === 'BATTING_ROSTER_UNAVAILABLE');
+  assert.equal(creates, 0);
+});
+
+test('perpetual demo reuses the saved roster for the matching innings parity after restart', async () => {
+  let match = {
+    matchId: 'demo', status: 'live', innings: 3, inningsLimit: 0, runs: 0, wickets: 0,
+    legalBalls: 0, currentOverRuns: 0, lastSeq: 24, oversLimit: 20,
+    inningsRosters: [
+      { innings: 1, battingOrder: ['Australia opener', 'Australia partner'], bowlingOrder: ['India A', 'India B', 'India C', 'India D', 'India E'] },
+      { innings: 2, battingOrder: ['India opener', 'India partner'], bowlingOrder: ['Australia A', 'Australia B', 'Australia C', 'Australia D', 'Australia E'] },
+    ],
+  };
+  const savedBalls = [];
+  const service = createDeliveryService({
+    MatchModel: {
+      findOne: () => ({ session: () => ({ lean: async () => ({ ...match }) }) }),
+      findOneAndUpdate(filter, update) {
+        if (filter.lastSeq !== match.lastSeq) return null;
+        match = { ...match, ...update.$set, lastSeq: match.lastSeq + update.$inc.lastSeq };
+        return { ...match };
+      },
+    },
+    BallModel: {
+      async create([ball]) { savedBalls.push({ ...ball }); return [ball]; },
+    },
+    PredictionModel: noPredictions,
+    leaderboardBuilder: async () => [],
+    summaryJobs: { enqueue() {} },
+    startSession: async () => ({ withTransaction: async (work) => work(), endSession: async () => {} }),
+  });
+  await service('demo', { batterRuns: 0, extras: {}, wicket: null, commentary: 'Third innings.' });
+  assert.equal(savedBalls[0].batter, 'Australia opener');
+  assert.equal(savedBalls[0].bowler, 'India A');
+  assert.equal(match.striker, 'Australia opener');
+  assert.equal(match.nonStriker, 'Australia partner');
 });
 
 test('delivery normalization accepts legal extra and dismissal combinations', () => {
@@ -309,6 +447,7 @@ test('delivery service transitions once, keeps sequence history, and final deliv
   let match = {
     matchId: 'm1', teamA: 'A', teamB: 'B', status: 'live', innings: 1, inningsLimit: 2,
     runs: 96, wickets: 9, legalBalls: 119, currentOverRuns: 0, lastSeq: 400, oversLimit: 20,
+    battingOrder: ['Batter A', 'Batter B'], bowlingOrder: ['Bowler A', 'Bowler B', 'Bowler C', 'Bowler D', 'Bowler E'],
     inningsScores: [], result: null,
   };
   const savedBalls = [];
@@ -374,14 +513,43 @@ test('admin simulate route rejects fans and lets an authenticated admin create a
   assert.equal(success.body.ball.seq, 5);
 });
 
-test('admin lineup route persists validated current or next innings rosters and rejects fans', async () => {
-  let match = { matchId: 'demo', status: 'live', innings: 1, lastSeq: 4, inningsRosters: [], dismissedBatters: [] };
+test('admin can set demo teams only before the first delivery and cannot relabel match history', async () => {
+  let match = { matchId: 'demo', teamA: 'Old A', teamB: 'Old B', status: 'live', innings: 1, lastSeq: 0, runs: 0, wickets: 0, legalBalls: 0, inningsScores: [] };
   const app = express();
   app.use(express.json());
   app.use('/api/matches', createMatchesRouter({
     MatchModel: {
       findOne: () => query({ ...match }),
-      findOneAndUpdate: (_filter, update) => {
+      findOneAndUpdate: (filter, update) => {
+        if (match.lastSeq !== filter.lastSeq || match.status !== filter.status) return { lean: async () => null };
+        match = { ...match, ...update.$set };
+        return { lean: async () => ({ ...match }) };
+      },
+    },
+    BallModel: { find: () => query([]) },
+    authenticate: (request, _response, next) => { request.user = { id: 'admin', role: request.headers['x-role'] || 'admin' }; next(); },
+    simulateDelivery: async () => ({}),
+  }));
+  const teams = { teamA: 'Australia', teamB: 'India' };
+  assert.equal((await request(app).put('/api/matches/demo/teams').set('x-role', 'fan').send(teams)).status, 403);
+  const saved = await request(app).put('/api/matches/demo/teams').send(teams);
+  assert.equal(saved.status, 200);
+  assert.deepEqual([match.teamA, match.teamB, match.battingTeam, match.bowlingTeam], ['Australia', 'India', 'Australia', 'India']);
+  match = { ...match, lastSeq: 1, runs: 1 };
+  const rejected = await request(app).put('/api/matches/demo/teams').send({ teamA: 'Other A', teamB: 'Other B' });
+  assert.equal(rejected.status, 409);
+  assert.deepEqual([match.teamA, match.teamB], ['Australia', 'India']);
+});
+
+test('admin lineup route persists validated current or next innings rosters and rejects fans', async () => {
+  let match = { matchId: 'demo', status: 'live', innings: 1, lastSeq: 4, inningsRosters: [], dismissedBatters: [], oversLimit: 20 };
+  const app = express();
+  app.use(express.json());
+  app.use('/api/matches', createMatchesRouter({
+    MatchModel: {
+      findOne: () => query({ ...match }),
+      findOneAndUpdate: (filter, update) => {
+        if (filter.innings !== match.innings || filter.lastSeq !== match.lastSeq || filter.status !== match.status) return { lean: async () => null };
         match = { ...match, ...update.$set };
         return { lean: async () => ({ ...match }) };
       },
@@ -390,13 +558,14 @@ test('admin lineup route persists validated current or next innings rosters and 
     authenticate: (request, _response, next) => { request.user = { id: 'user', role: request.headers['x-role'] || 'fan' }; next(); },
     simulateDelivery: async () => ({}),
   }));
-  const body = { battingOrder: ['Confirmed Batter A', 'Confirmed Batter B'], bowlingOrder: ['Confirmed Bowler A'] };
+  const body = { battingOrder: ['Confirmed Batter A', 'Confirmed Batter B'], bowlingOrder: ['Confirmed Bowler A', 'Confirmed Bowler B', 'Confirmed Bowler C', 'Confirmed Bowler D', 'Confirmed Bowler E'] };
   assert.equal((await request(app).put('/api/matches/demo/lineup/1').set('x-role', 'fan').send(body)).status, 403);
   assert.equal((await request(app).put('/api/matches/demo/lineup/1').set('x-role', 'admin').send({ ...body, battingOrder: ['A', 'A'] })).status, 422);
+  assert.equal((await request(app).put('/api/matches/demo/lineup/1').set('x-role', 'admin').send({ ...body, bowlingOrder: body.bowlingOrder.slice(0, 4) })).status, 422);
   const saved = await request(app).put('/api/matches/demo/lineup/1').set('x-role', 'admin').send(body);
   assert.equal(saved.status, 200);
   assert.deepEqual(match.inningsRosters[0], { innings: 1, ...body });
-  const nextBody = { battingOrder: ['Confirmed Australian A', 'Confirmed Australian B'], bowlingOrder: ['Confirmed Indian A'] };
+  const nextBody = { battingOrder: ['Confirmed Australian A', 'Confirmed Australian B'], bowlingOrder: ['Confirmed Indian A', 'Confirmed Indian B', 'Confirmed Indian C', 'Confirmed Indian D', 'Confirmed Indian E'] };
   const next = await request(app).put('/api/matches/demo/lineup/2').set('x-role', 'admin').send(nextBody);
   assert.equal(next.status, 200);
   assert.deepEqual(match.inningsRosters.find((item) => item.innings === 2), { innings: 2, ...nextBody });
@@ -459,6 +628,7 @@ test('concurrent final-innings ticks cannot persist a delivery after completion'
     matchId: 'm2', teamA: 'A', teamB: 'B', status: 'live', innings: 2, inningsLimit: 2,
     inningsScores: [{ innings: 1, team: 'A', runs: 100, wickets: 10, legalBalls: 120 }],
     runs: 99, wickets: 9, legalBalls: 119, currentOverRuns: 0, lastSeq: 9, oversLimit: 20,
+    battingOrder: ['Batter A', 'Batter B'], bowlingOrder: ['Bowler A', 'Bowler B', 'Bowler C', 'Bowler D', 'Bowler E'],
   };
   const savedBalls = [];
   const service = createDeliveryService({

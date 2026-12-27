@@ -19,6 +19,7 @@ Base path: `/api`. JSON error responses have an `error` object with a stable cod
 | `GET /api/matches/:id/balls?since=0&limit=100` | Public | Ascending persisted deliveries with `seq > since`; optional `limit` is 1–500. |
 | `GET /api/matches/:id/scorecard` | Public | Innings, extras, batting, dismissal/not-out, fall-of-wicket, available bowling, and partnership figures derived from persisted records. Unavailable historical fields remain absent or empty. |
 | `POST /api/matches/:id/simulate` | Admin | Requests one simulator delivery. Requires a configured real batter roster. |
+| `PUT /api/matches/:id/teams` | Admin | Sets two distinct team names only while the match is pristine, before delivery one. It returns `409 MATCH_HAS_HISTORY` rather than relabeling old deliveries. |
 | `PUT /api/matches/:id/lineup/:innings` | Admin | Saves unique batting and bowling names for the current or next live innings. Current active and dismissed batter state must be preserved. |
 | `POST /api/matches/:id/predictions` | Fan | Body: `{ "innings", "over", "bucket" }`; one prediction per fan/match/innings/over. |
 | `GET /api/matches/:id/predictions/me` | Fan | Recovers that fan’s persisted predictions, lock/result and points fields. |
@@ -42,11 +43,19 @@ Content-Type: application/json
 ```
 
 ```http
+PUT /api/matches/demo/teams
+Authorization: Bearer <admin-token>
+Content-Type: application/json
+
+{"teamA":"Australia","teamB":"India"}
+```
+
+```http
 PUT /api/matches/demo/lineup/2
 Authorization: Bearer <admin-token>
 Content-Type: application/json
 
-{"battingOrder":["confirmed batter 1","confirmed batter 2"],"bowlingOrder":["confirmed bowler 1"]}
+{"battingOrder":["confirmed batter 1","confirmed batter 2"],"bowlingOrder":["confirmed bowler 1","confirmed bowler 2","confirmed bowler 3","confirmed bowler 4","confirmed bowler 5"]}
 ```
 
-The names above are placeholders for API shape documentation, not configured demo players. For the verified reference lineup, use the walkthrough. API route behavior is covered by backend tests. Real database integration was not available during the latest run.
+The names above are placeholders for API shape documentation, not configured demo players. A 20-over innings requires at least five distinct configured bowlers. For the verified reference lineup, use the walkthrough. API route behavior is covered by backend tests. A disposable local MongoDB replica-set run verified lineup save/read, restart persistence and simulator resume; the configured Atlas database was not accessed.

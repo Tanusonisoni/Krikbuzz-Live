@@ -18,7 +18,6 @@ export async function ensureDemoMatch(MatchModel = Match) {
         bowlingTeam: 'India',
         target: null,
         innings: 1,
-        inningsLimit: 0,
         inningsScores: [],
         result: null,
         runs: 0,

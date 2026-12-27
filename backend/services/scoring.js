@@ -27,7 +27,23 @@ export function isLegalDelivery(extras = {}) {
   return (extras.wide ?? 0) === 0 && (extras.noBall ?? 0) === 0;
 }
 
-export function advancePlayerState(match, delivery, { overCompleted = false } = {}) {
+export function nextBowlerSelection(bowlingOrder, currentBowler, currentIndex, oversByBowler = new Map(), oversLimit = 20) {
+  const order = [...new Set((Array.isArray(bowlingOrder) ? bowlingOrder : []).filter((name) => typeof name === 'string' && name.trim()).map((name) => name.trim()))];
+  if (order.length < 2) return null;
+  const currentOrderIndex = order.indexOf(currentBowler);
+  const start = currentOrderIndex >= 0 ? currentOrderIndex : (Number.isSafeInteger(currentIndex) ? currentIndex : 0);
+  const maxOvers = oversLimit === 20 ? 4 : null;
+  for (let offset = 1; offset <= order.length; offset += 1) {
+    const index = (start + offset) % order.length;
+    const name = order[index];
+    if (name === currentBowler) continue;
+    if (maxOvers !== null && (oversByBowler.get(name) ?? 0) >= maxOvers) continue;
+    return { name, index };
+  }
+  return null;
+}
+
+export function advancePlayerState(match, delivery, { overCompleted = false, nextBowler = null } = {}) {
   const order = Array.isArray(match.battingOrder) ? match.battingOrder.filter(Boolean) : [];
   const bowlers = Array.isArray(match.bowlingOrder) ? match.bowlingOrder.filter(Boolean) : [];
   const dismissedBatters = [...(match.dismissedBatters ?? [])];
@@ -54,7 +70,10 @@ export function advancePlayerState(match, delivery, { overCompleted = false } = 
 
   let activeBowler = match.activeBowler ?? bowlers[match.bowlingIndex ?? 0] ?? delivery.bowler ?? null;
   let bowlingIndex = match.bowlingIndex ?? 0;
-  if (overCompleted && bowlers.length > 1) {
+  if (overCompleted && nextBowler) {
+    activeBowler = nextBowler.name;
+    bowlingIndex = nextBowler.index;
+  } else if (overCompleted && bowlers.length > 1) {
     bowlingIndex = (bowlingIndex + 1) % bowlers.length;
     if (bowlers[bowlingIndex] === activeBowler) bowlingIndex = (bowlingIndex + 1) % bowlers.length;
     activeBowler = bowlers[bowlingIndex];

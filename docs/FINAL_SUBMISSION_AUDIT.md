@@ -1,26 +1,32 @@
 # Final submission audit
 
-Status is based on repository evidence and actual verification. A route or test file alone is not proof of a live external service.
+This is a self-audit of repository and local evidence, not a result from an external evaluator. A source file or mock test alone is not treated as proof of a live service. The original rubric names category weights but does not provide subcriterion scoring rules, so marks below are conservative evidence-based estimates.
 
-| Area | Status | Evidence / limitation |
-|---|---|---|
-| Auth, role guards, API validation, health and user profile | PASS | Backend auth, health, route contract, and WebSocket authorization tests. |
-| Delivery scoring, extras, wickets, innings transitions, atomic sequence | PASS in automated tests | `matches.test.js`; MongoDB service integration/restart was not available in this pass. |
-| Batter/bowler lifecycle and partnerships | PARTIAL | Configured-roster lifecycle tests and persisted fields exist. Demo roster could not be persisted because MongoDB/API were unavailable. Round-robin bowler order is not a historical over plan and does not enforce the T20 four-over limit. |
-| Batting/bowling scorecards | PARTIAL | Persisted delivery aggregation, not-out, partnership and fall-of-wicket projection are covered by tests. Older records lacking bowler/dismissal details remain incomplete. |
-| Admin simulate and roster controls | PASS in backend/UI tests | Admin authorization and current/next lineup persistence tests; live API use not run here. |
-| Predictions/leaderboard | PASS in automated tests | Locking, duplicate prevention, scoring buckets, idempotency, API recovery, and leaderboard tests. |
-| Chat and AI | PASS in automated tests; live provider pending | Persistence/order/moderation failure tests and grounded Ask/refusal tests. Gemini was not called live. |
-| WebSocket replay/reconnect and 50-client local fan-out | PASS in automated tests | Race/gap repair, exact disconnect/reconnect with missed balls, continued live delivery, and 50 authenticated local clients receiving ordered unique events within one second. MongoDB-backed end-to-end Locust run was not repeated because the API/database were unavailable. |
-| Live Redis multi-instance | BLOCKED/PENDING | Redis port 6379 was closed. Injected-client tests are not a substitute. |
-| Real MongoDB/Atlas restart | BLOCKED/PENDING | MongoDB port 27018 was closed; no Atlas credentials/service were used. |
-| Demo India/Australia roster persistence | BLOCKED/PENDING | Fresh demo inserts now default to Australia batting first and India second with zero score. XI identities were verified and admin commands documented; no local MongoDB/API was running, so no lineup was written. Existing demo team metadata was not rewritten. |
-| Accessibility and deployment smoke tests | BLOCKED/PENDING | No browser review or deployment was performed. |
-| `.env.example` | PASS | Existing sample variable names and placeholders are present; `.env` was not read into output or modified. |
+| Rubric category | Status | Evidence | Self-assessed marks |
+|---|---|---|---:|
+| Authentication and roles (10) | PASS | Auth/API contract, role and WebSocket authorization tests; real local admin login API integration. | 9/10 |
+| Live feed and data model (12) | PASS | Persist-before-broadcast, scoring, sequence, player state and scorecard tests; real local MongoDB API run verified roster persistence, delivery identities and restart resume. Atlas remains untested. | 10/12 |
+| Realtime (20) | PARTIAL | Local 50-client tests check order, uniqueness and one-second delivery; reconnect test checks two missed balls then live delivery. Live Redis two-instance propagation/lease remains unverified. | 12/20 |
+| Predictions and leaderboard (15) | PASS | Automated locking, uniqueness, duplicate request, scoring bucket, idempotency, recovery and leaderboard tests. No external production integration was run. | 12/15 |
+| Fan chat (10) | PASS | Automated persistence/history/rate limit/order/fail-closed moderation and role tests. Live Gemini moderation was not called. | 8/10 |
+| AI features (18) | PARTIAL | Grounded fact extraction, numeric validation/refusal, commentary fallback and partnership tests. Live Gemini was not called; provider behavior is covered through deterministic test doubles. | 10/18 |
+| Engineering (15) | PARTIAL | Full backend suite, frontend build, syntax checks and diff check; local replica set integration. Atlas, browser accessibility and deployed smoke checks remain pending. | 11/15 |
+| Bonus (+30) | PARTIAL | Project includes reconnect replay, local 50-client evidence, Redis coordination design, lineup management, scorecards and documented evaluation workflow. Live Redis horizontal scale and deployment evidence are missing. | 12/30 |
+| **Evidence-based self-assessment** |  | Rubric total is 100 base points plus up to 30 bonus. | **84/130** |
 
-## Security and performance notes
+## Required status details
 
-- JWT secrets, API keys and database credentials must remain private; no secret values belong in this report.
-- Admin simulator routes require the persisted admin role. Fan WebSockets require a valid JWT and a database-backed fan identity.
-- Production requires HTTPS/WSS, secure stable JWT configuration, MongoDB replica-set support, and reachable Redis for the configured multi-instance mode.
-- At 100,000 clients, per-socket memory/fan-out, cross-instance broadcast volume, and replay bursts are the main unbenchmarked risks. A 50-client single-instance run does not prove that scale.
+- **T20 bowler constraints:** deterministic configured-order selection, no consecutive overs, four-over quota for a 20-over innings, and actual persisted over assignments are tested. Wides/no-balls do not count as legal balls or change the bowler mid-over.
+- **Perpetual demo lineups:** when no exact roster exists for a later demo innings, the saved odd/even innings roster recurs. A local disposable MongoDB API run saved both actual reference XIs, restarted the backend, retrieved the rosters, resumed the simulator, and observed persisted identities.
+- **Existing demo migration:** existing score/history is never renamed. Admin team-name changes are allowed only before the first delivery. The configured Atlas instance was not accessed.
+- **Historical scorecards:** figures unavailable in older deliveries (such as bowler identity or dismissal detail) remain unavailable; the application does not invent them.
+- **Redis multi-instance:** **BLOCKED/PENDING** until an actual Redis service is available and two independent backend instances are exercised.
+- **Configured Atlas, live Gemini, browser accessibility, deployment smoke tests:** **BLOCKED/PENDING** until the services/browser/deployment are available and tested.
+- **100,000-fan claim:** not measured. Per-socket memory/fan-out, Redis broadcast volume and replay bursts are identified as likely bottlenecks. The prior local 50-client test is not extrapolated into a capacity claim.
+
+## Security and performance limits
+
+- Keep JWT secrets, provider keys and database credentials out of source control and reports. `.env` was not modified; `.env.example` uses placeholders.
+- HTTP admin routes require an admin role; fan WebSockets require a valid JWT and database-backed fan. Deployment must use HTTPS/WSS and a stable secret.
+- MongoDB is authoritative. Redis Pub/Sub is transient; persisted sequence history repairs reconnect gaps.
+- Per-instance socket memory and event serialization are not benchmarked beyond the historical local 50-client run. No public deployment or 100,000-client result is claimed.

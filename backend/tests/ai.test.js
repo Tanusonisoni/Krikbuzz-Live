@@ -71,6 +71,8 @@ test('delivery persistence and live publish do not wait for the asynchronous com
       findOne: () => ({ session: () => ({ lean: async () => ({
         matchId: 'demo', teamA: 'A', teamB: 'B', status: 'live', innings: 1,
         runs: 0, wickets: 0, legalBalls: 0, currentOverRuns: 0, lastSeq: 0, oversLimit: 20,
+        battingOrder: ['A. Sharma', 'R. Patel'],
+        bowlingOrder: ['Bowler A', 'Bowler B', 'Bowler C', 'Bowler D', 'Bowler E'],
       }) }) }),
       async findOneAndUpdate(_filter, update) {
         return {

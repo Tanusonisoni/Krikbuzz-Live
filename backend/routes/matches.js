@@ -106,6 +106,30 @@ export function createMatchesRouter({
     }
   });
 
+  router.put('/:id/teams', authenticate, requireRole('admin'), async (request, response, next) => {
+    const { id } = request.params;
+    const teamA = typeof request.body?.teamA === 'string' ? request.body.teamA.trim() : '';
+    const teamB = typeof request.body?.teamB === 'string' ? request.body.teamB.trim() : '';
+    if (!matchIdPattern.test(id)) return sendError(response, 400, 'INVALID_MATCH_ID', 'matchId must be 1 to 64 letters, digits, underscores, or hyphens');
+    if (!teamA || !teamB || teamA.length > 80 || teamB.length > 80 || teamA.toLowerCase() === teamB.toLowerCase()) {
+      return sendError(response, 422, 'INVALID_TEAMS', 'Provide two different team names of 1 to 80 characters');
+    }
+    try {
+      const match = await MatchModel.findOne({ matchId: id }).lean();
+      if (!match) return sendError(response, 404, 'MATCH_NOT_FOUND', 'Match not found');
+      if (match.status !== 'live' || match.innings !== 1 || match.lastSeq !== 0 || match.runs !== 0 || match.wickets !== 0 || match.legalBalls !== 0 || (match.inningsScores?.length ?? 0) > 0) {
+        return sendError(response, 409, 'MATCH_HAS_HISTORY', 'Team names can only change before the first delivery; existing match history was preserved');
+      }
+      const updated = await MatchModel.findOneAndUpdate(
+        { matchId: id, status: 'live', innings: 1, lastSeq: 0, runs: 0, wickets: 0, legalBalls: 0 },
+        { $set: { teamA, teamB, teamAId: teamIdentifier(teamA), teamBId: teamIdentifier(teamB), battingTeam: teamA, bowlingTeam: teamB } },
+        { new: true, runValidators: true },
+      ).lean();
+      if (!updated) return sendError(response, 409, 'MATCH_HAS_HISTORY', 'Match state changed; team names were not changed');
+      return response.json({ matchId: id, teamA: updated.teamA, teamB: updated.teamB });
+    } catch (error) { return next(error); }
+  });
+
   router.put('/:id/lineup/:innings', authenticate, requireRole('admin'), async (request, response, next) => {
     const { id } = request.params;
     const innings = Number(request.params.innings);
@@ -116,14 +140,18 @@ export function createMatchesRouter({
       && new Set(value.map((name) => name.trim().toLowerCase())).size === value.length
       ? value.map((name) => name.trim()) : null;
     const battingOrder = cleanOrder(request.body?.battingOrder, 2);
-    const bowlingOrder = cleanOrder(request.body?.bowlingOrder, 1);
-    if (!battingOrder || !bowlingOrder) return sendError(response, 422, 'INVALID_LINEUP', 'Provide 2 to 11 unique batters and 1 to 11 unique bowlers by name');
+    const proposedBowlingOrder = cleanOrder(request.body?.bowlingOrder, 1);
+    if (!battingOrder || !proposedBowlingOrder) return sendError(response, 422, 'INVALID_LINEUP', 'Provide 2 to 11 unique batters and 1 to 11 unique bowlers by name');
     try {
       const match = await MatchModel.findOne({ matchId: id }).lean();
       if (!match) return sendError(response, 404, 'MATCH_NOT_FOUND', 'Match not found');
       if (match.status !== 'live' || innings < match.innings || innings > match.innings + 1) {
         return sendError(response, 409, 'LINEUP_LOCKED', 'A lineup can only be set for the current or next live innings');
       }
+      const oversLimit = match.oversLimit ?? 20;
+      const minimumBowlers = oversLimit === 20 ? 5 : (oversLimit > 1 ? 2 : 1);
+      if (proposedBowlingOrder.length < minimumBowlers) return sendError(response, 422, 'INVALID_LINEUP', `This innings requires at least ${minimumBowlers} unique bowlers`);
+      const bowlingOrder = proposedBowlingOrder;
       if (innings === match.innings && ((match.striker && !battingOrder.includes(match.striker)) || (match.nonStriker && !battingOrder.includes(match.nonStriker))
         || (match.activeBowler && !bowlingOrder.includes(match.activeBowler))
         || (match.dismissedBatters ?? []).some((name) => !battingOrder.includes(name)))) {
@@ -131,7 +159,7 @@ export function createMatchesRouter({
       }
       const inningsRosters = [...(match.inningsRosters ?? []).filter((item) => item.innings !== innings), { innings, battingOrder, bowlingOrder }];
       const updated = await MatchModel.findOneAndUpdate(
-        { matchId: id, innings, status: 'live', lastSeq: match.lastSeq },
+        { matchId: id, innings: match.innings, status: 'live', lastSeq: match.lastSeq },
         { $set: { inningsRosters } },
         { new: true, runValidators: true },
       ).lean();

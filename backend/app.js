@@ -23,19 +23,25 @@ app.use(helmet());
 app.use(cors({ origin: process.env.CLIENT_URL || 'http://localhost:5173' }));
 app.use(express.json({ limit: '16kb' }));
 
-app.get('/health', (_request, response) => {
+const healthHandler = (_request, response) => {
   response.status(200).json({ status: 'ok' });
-});
+};
+app.get('/health', healthHandler);
+app.get('/api/health', healthHandler);
 
-app.use('/auth', createAuthRouter({ UserModel: User }));
+const authRouter = createAuthRouter({ UserModel: User });
+app.use('/auth', authRouter);
+app.use('/api/auth', authRouter);
 const authenticate = createAuthenticate({ UserModel: User, secret: process.env.JWT_SECRET });
-app.use('/matches', createMatchesRouter({
+const matchesRouter = createMatchesRouter({
   MatchModel: Match,
   BallModel: Ball,
   authenticate,
   simulateDelivery: (matchId) => recordDelivery(matchId, generateDelivery()),
   moderator: moderateChat,
-}));
+});
+app.use('/matches', matchesRouter);
+app.use('/api/matches', matchesRouter);
 
 app.use((_request, response) => {
   response.status(404).json({ error: { code: 'NOT_FOUND', message: 'Route not found' } });

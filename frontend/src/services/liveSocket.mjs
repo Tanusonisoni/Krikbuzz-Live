@@ -1,5 +1,6 @@
 export function connectLiveMatch({
   url,
+  token,
   WebSocketImpl = globalThis.WebSocket,
   initialSeq = null,
   onEvent = () => {},
@@ -40,7 +41,8 @@ export function connectLiveMatch({
     if (disposed) return;
     onStatus(attempt === 0 ? 'connecting' : 'reconnecting');
     try {
-      socket = new WebSocketImpl(socketUrl());
+      const protocols = token ? ['krikbuzz-live', `bearer.${token}`] : ['krikbuzz-live'];
+      socket = new WebSocketImpl(socketUrl(), protocols);
     } catch {
       scheduleReconnect();
       return;

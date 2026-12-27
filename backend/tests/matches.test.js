@@ -5,7 +5,7 @@ import request from 'supertest';
 import jwt from 'jsonwebtoken';
 import { createAuthenticate } from '../middleware/authenticate.js';
 import { createMatchesRouter } from '../routes/matches.js';
-import { createDeliveryService } from '../services/deliveries.js';
+import { createDeliveryService, normalizeDelivery } from '../services/deliveries.js';
 import { ensureDemoMatch } from '../services/demoMatch.js';
 import {
   applyDelivery,
@@ -47,7 +47,10 @@ function createApp() {
   app.use('/matches', createMatchesRouter({
     MatchModel,
     BallModel,
-    authenticate: (_request, _response, next) => next(),
+    authenticate: (request, _response, next) => {
+      request.user = { id: 'api-user', role: request.path.endsWith('/simulate') ? 'admin' : 'fan' };
+      next();
+    },
     simulateDelivery: async () => ({ ball: { seq: 1 }, score: {} }),
   }));
   return app;
@@ -75,6 +78,38 @@ test('ball history rejects malformed match IDs and since values and returns 404 
   assert.equal(invalidSince.body.error.code, 'INVALID_SINCE');
   const missing = await request(app).get('/matches/unknown/balls');
   assert.equal(missing.status, 404);
+});
+
+test('required /api/matches and ball-history paths return the expected shapes', async () => {
+  const app = express();
+  app.use(express.json());
+  app.use('/api/matches', createMatchesRouter({
+    MatchModel: {
+      find: () => query(matchDocs),
+      findOne: ({ matchId }) => query(matchDocs.find((match) => match.matchId === matchId) || null),
+    },
+    BallModel: {
+      find: ({ matchId, seq }) => query(ballDocs.filter((ball) => ball.matchId === matchId && ball.seq > seq.$gt).sort((a, b) => a.seq - b.seq)),
+    },
+    authenticate: (request, _response, next) => {
+      request.user = { id: 'api-user', role: request.path.endsWith('/simulate') ? 'admin' : 'fan' };
+      next();
+    },
+    simulateDelivery: async () => ({ ball: { seq: 5 }, score: {} }),
+    placePrediction: async () => ({ saved: true }),
+    leaderboardBuilder: async () => [{ rank: 1, name: 'Fan', points: 10 }],
+    chatSender: async () => ({ id: 'chat-1', text: 'hello' }),
+    askMatch: async () => ({ answer: 'Current score is 18.' }),
+  }));
+  assert.equal((await request(app).get('/api/matches')).status, 200);
+  const history = await request(app).get('/api/matches/demo/balls?since=2');
+  assert.equal(history.status, 200);
+  assert.deepEqual(history.body.balls.map((ball) => ball.seq), [3, 4]);
+  assert.deepEqual((await request(app).post('/api/matches/demo/predictions').send({ innings: 1, over: 1, bucket: '0-5' })).body, { saved: true });
+  assert.deepEqual((await request(app).get('/api/matches/demo/leaderboard')).body, { leaderboard: [{ rank: 1, name: 'Fan', points: 10 }] });
+  assert.deepEqual((await request(app).post('/api/matches/demo/chat').send({ text: 'hello' })).body, { chat: { id: 'chat-1', text: 'hello' } });
+  assert.deepEqual((await request(app).post('/api/matches/demo/ask').send({ question: 'score?' })).body, { answer: 'Current score is 18.' });
+  assert.deepEqual((await request(app).post('/api/matches/demo/simulate')).body, { ball: { seq: 5 }, score: {} });
 });
 
 test('demo match seeding is an idempotent upsert with the required identifier and live defaults', async () => {
@@ -145,7 +180,7 @@ test('delivery service allocates increasing sequence numbers and commits ball pl
     startSession: async () => ({ withTransaction: async (work) => work(), endSession: async () => {} }),
   });
   const first = await service('demo', {
-    batter: 'A. Sharma', batterRuns: 2, extras: { wide: 1 }, wicket: null, commentary: 'A. Sharma adds runs.',
+    batter: 'A. Sharma', batterRuns: 0, extras: { wide: 1 }, wicket: null, commentary: 'A. Sharma bowls a wide.',
   });
   const second = await service('demo', {
     batter: 'A. Sharma', batterRuns: 4, extras: {}, wicket: null, commentary: 'A. Sharma hits four.',
@@ -155,8 +190,44 @@ test('delivery service allocates increasing sequence numbers and commits ball pl
   assert.deepEqual([first.ball.over, first.ball.ball, first.ball.isLegal], [1, 6, false]);
   assert.equal(first.score.legalBalls, 5);
   assert.equal(second.score.legalBalls, 6);
-  assert.equal(second.score.runs, 11);
+  assert.equal(second.score.runs, 9);
   assert.deepEqual(savedBalls.map((ball) => ball.seq), [8, 9]);
+});
+
+test('delivery normalization accepts legal extra and dismissal combinations', () => {
+  assert.deepEqual(normalizeDelivery({
+    batter: 'A. Sharma', batterRuns: 4, extras: { noBall: 1 }, wicket: null, commentary: 'Four off a no-ball.',
+  }), {
+    batter: 'A. Sharma', batterRuns: 4, extras: { wide: 0, noBall: 1, bye: 0, legBye: 0 },
+    runs: 5, isLegal: false, wicket: null, commentary: 'Four off a no-ball.',
+  });
+  const noBallBye = normalizeDelivery({
+    batter: 'A. Sharma', batterRuns: 0, extras: { noBall: 1, bye: 2 }, wicket: 'run out', commentary: 'Run out on a no-ball.',
+  });
+  assert.equal(noBallBye.runs, 3);
+  assert.equal(noBallBye.isLegal, false);
+  assert.equal(noBallBye.wicket, 'run out');
+  const wideStumping = normalizeDelivery({
+    batter: 'A. Sharma', batterRuns: 0, extras: { wide: 1 }, wicket: 'stumped', commentary: 'Stumped off a wide.',
+  });
+  assert.equal(wideStumping.runs, 1);
+  assert.equal(wideStumping.wicket, 'stumped');
+  assert.equal(wideStumping.isLegal, false);
+});
+
+test('delivery normalization rejects impossible extras and illegal dismissals', () => {
+  const delivery = (changes) => normalizeDelivery({
+    batter: 'A. Sharma', batterRuns: 0, extras: {}, wicket: null, commentary: 'Delivery.', ...changes,
+  });
+  for (const changes of [
+    { batterRuns: 1, extras: { wide: 1 } },
+    { extras: { wide: 1, bye: 1 } },
+    { extras: { bye: 1, legBye: 1 } },
+    { batterRuns: 1, extras: { legBye: 1 } },
+    { extras: { noBall: 1 }, wicket: 'bowled' },
+    { extras: { wide: 1 }, wicket: 'lbw' },
+    { extras: { penalty: 5 } },
+  ]) assert.throws(() => delivery(changes), (error) => error.code === 'INVALID_DELIVERY');
 });
 
 test('delivery service rolls to the next innings but preserves the sequence counter', async () => {

@@ -31,7 +31,7 @@ function validateLogin(body) {
 }
 
 function publicUser(user) {
-  return { name: user.name, email: user.email, role: user.role };
+  return { _id: String(user._id), name: user.name, email: user.email, role: user.role };
 }
 
 export function createAuthRouter({ UserModel, secret = process.env.JWT_SECRET, expiresIn = process.env.JWT_EXPIRES_IN || '7d' }) {

@@ -16,7 +16,13 @@ await ensureDemoMatch();
 const redisBridge = config.redisUrl ? await connectRedisEventBridge(config.redisUrl) : null;
 if (redisBridge) configureSharedChatRateLimiter(createRedisChatRateLimiter(redisBridge.publisher));
 const server = app.listen(config.port, () => console.log(`Krikbuzz Live API listening on port ${config.port}`));
-const webSocketHub = attachMatchWebSocketServer(server, { MatchModel: Match, BallModel: Ball, allowedOrigin: config.clientUrl });
+const webSocketHub = attachMatchWebSocketServer(server, {
+  MatchModel: Match,
+  BallModel: Ball,
+  UserModel: User,
+  jwtSecret: config.jwtSecret,
+  allowedOrigin: config.clientUrl,
+});
 const stopSimulator = config.redisUrl
   ? startRedisSimulatorCoordinator(redisBridge.publisher, recordDelivery)
   : startSimulator(recordDelivery);

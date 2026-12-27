@@ -22,6 +22,12 @@ export function normalizeDelivery(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new AppError(422, 'INVALID_DELIVERY', 'Delivery data is required');
   }
+  if (input.extras !== undefined && (!input.extras || typeof input.extras !== 'object' || Array.isArray(input.extras))) {
+    throw new AppError(422, 'INVALID_DELIVERY', 'Extras must be an object');
+  }
+  if (input.extras && Object.keys(input.extras).some((key) => !extrasKeys.includes(key))) {
+    throw new AppError(422, 'INVALID_DELIVERY', 'Extras contain an unsupported type');
+  }
   const extras = Object.fromEntries(extrasKeys.map((key) => [key, input.extras?.[key] ?? 0]));
   let runs;
   try {
@@ -35,6 +41,28 @@ export function normalizeDelivery(input) {
   if (input.wicket !== null && input.wicket !== undefined && (typeof input.wicket !== 'string' || input.wicket.trim().length < 1 || input.wicket.trim().length > 40)) {
     throw new AppError(422, 'INVALID_DELIVERY', 'Wicket must be null or a wicket description of at most 40 characters');
   }
+  const wicket = input.wicket?.trim().toLowerCase() || null;
+  const hasWide = extras.wide > 0;
+  const hasNoBall = extras.noBall > 0;
+  if (hasWide && (input.batterRuns !== 0 || hasNoBall || extras.bye > 0 || extras.legBye > 0)) {
+    throw new AppError(422, 'INVALID_DELIVERY', 'A wide cannot include batter runs, no-ball, bye, or leg-bye runs');
+  }
+  if (extras.bye > 0 && extras.legBye > 0) {
+    throw new AppError(422, 'INVALID_DELIVERY', 'A delivery cannot include both byes and leg-byes');
+  }
+  if ((extras.bye > 0 || extras.legBye > 0) && input.batterRuns !== 0) {
+    throw new AppError(422, 'INVALID_DELIVERY', 'Bye and leg-bye runs cannot also be batter runs');
+  }
+  const dismissals = new Set(['bowled', 'caught', 'lbw', 'run out', 'stumped']);
+  if (wicket && !dismissals.has(wicket)) {
+    throw new AppError(422, 'INVALID_DELIVERY', 'Wicket must be a supported dismissal type');
+  }
+  if (hasNoBall && wicket && wicket !== 'run out') {
+    throw new AppError(422, 'INVALID_DELIVERY', 'Only run out dismissals are accepted on a no-ball');
+  }
+  if (hasWide && wicket && !['run out', 'stumped'].includes(wicket)) {
+    throw new AppError(422, 'INVALID_DELIVERY', 'Only run out or stumped dismissals are accepted on a wide');
+  }
   if (typeof input.commentary !== 'string' || input.commentary.trim().length < 1 || input.commentary.trim().length > 240) {
     throw new AppError(422, 'INVALID_DELIVERY', 'Commentary of 1 to 240 characters is required');
   }
@@ -44,7 +72,7 @@ export function normalizeDelivery(input) {
     batter: input.batter.trim(),
     extras,
     isLegal: isLegalDelivery(extras),
-    wicket: input.wicket?.trim() || null,
+    wicket,
     commentary: input.commentary.trim(),
   };
 }

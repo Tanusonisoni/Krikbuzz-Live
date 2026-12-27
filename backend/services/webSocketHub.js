@@ -1,4 +1,5 @@
 import { WebSocket, WebSocketServer } from 'ws';
+import jwt from 'jsonwebtoken';
 import { scoreSnapshot } from './scoring.js';
 import { matchEvents } from './matchEvents.js';
 
@@ -28,40 +29,76 @@ function rejectUpgrade(socket, status, message) {
 export function attachMatchWebSocketServer(server, {
   MatchModel,
   BallModel,
+  UserModel,
+  jwtSecret = process.env.JWT_SECRET,
   eventBus = matchEvents,
   allowedOrigin = process.env.CLIENT_URL || 'http://localhost:5173',
   pingIntervalMs = 30_000,
 } = {}) {
-  const webSocketServer = new WebSocketServer({ noServer: true, maxPayload: 1024, perMessageDeflate: false });
+  const webSocketServer = new WebSocketServer({
+    noServer: true,
+    maxPayload: 1024,
+    perMessageDeflate: false,
+    handleProtocols: (protocols) => protocols.has('krikbuzz-live') ? 'krikbuzz-live' : false,
+  });
 
   server.on('upgrade', (request, socket, head) => {
-    if (typeof request.url !== 'string' || request.url.length > 2048) return rejectUpgrade(socket, '400 Bad Request', 'Invalid websocket URL');
-    let url;
-    try {
-      url = new URL(request.url, 'http://localhost');
-    } catch {
-      return rejectUpgrade(socket, '400 Bad Request', 'Invalid websocket URL');
-    }
-    const match = /^\/ws\/matches\/([^/]+)$/.exec(url.pathname);
-    if (!match) return rejectUpgrade(socket, '404 Not Found', 'Unknown websocket path');
+    void (async () => {
+      if (typeof request.url !== 'string' || request.url.length > 2048) return rejectUpgrade(socket, '400 Bad Request', 'Invalid websocket URL');
+      let url;
+      try {
+        url = new URL(request.url, 'http://localhost');
+      } catch {
+        return rejectUpgrade(socket, '400 Bad Request', 'Invalid websocket URL');
+      }
+      const match = /^\/ws\/matches\/([^/]+)$/.exec(url.pathname);
+      if (!match) return rejectUpgrade(socket, '404 Not Found', 'Unknown websocket path');
 
-    let matchId;
-    try {
-      matchId = decodeURIComponent(match[1]);
-    } catch {
-      return rejectUpgrade(socket, '400 Bad Request', 'Invalid matchId');
-    }
-    if (!matchIdPattern.test(matchId)) return rejectUpgrade(socket, '400 Bad Request', 'Invalid matchId');
-    const sinceValues = url.searchParams.getAll('since');
-    if (sinceValues.length > 1 || (sinceValues.length === 1 && (!/^\d+$/.test(sinceValues[0]) || !Number.isSafeInteger(Number(sinceValues[0]))))) {
-      return rejectUpgrade(socket, '400 Bad Request', 'since must be a non-negative safe integer');
-    }
-    const origin = request.headers.origin;
-    if (origin && allowedOrigin && origin !== allowedOrigin) return rejectUpgrade(socket, '403 Forbidden', 'Origin is not allowed');
+      let matchId;
+      try {
+        matchId = decodeURIComponent(match[1]);
+      } catch {
+        return rejectUpgrade(socket, '400 Bad Request', 'Invalid matchId');
+      }
+      if (!matchIdPattern.test(matchId)) return rejectUpgrade(socket, '400 Bad Request', 'Invalid matchId');
+      const sinceValues = url.searchParams.getAll('since');
+      if (sinceValues.length > 1 || (sinceValues.length === 1 && (!/^\d+$/.test(sinceValues[0]) || !Number.isSafeInteger(Number(sinceValues[0]))))) {
+        return rejectUpgrade(socket, '400 Bad Request', 'since must be a non-negative safe integer');
+      }
+      const origin = request.headers.origin;
+      if (origin && allowedOrigin && origin !== allowedOrigin) return rejectUpgrade(socket, '403 Forbidden', 'Origin is not allowed');
 
-    const since = sinceValues.length === 0 ? null : Number(sinceValues[0]);
-    webSocketServer.handleUpgrade(request, socket, head, (client) => {
-      webSocketServer.emit('connection', client, request, { matchId, since });
+      const protocols = (request.headers['sec-websocket-protocol'] || '').split(',').map((value) => value.trim());
+      const tokenProtocols = protocols.filter((value) => value.startsWith('bearer.'));
+      if (!protocols.includes('krikbuzz-live') || tokenProtocols.length !== 1) {
+        return rejectUpgrade(socket, '401 Unauthorized', 'A fan bearer token is required');
+      }
+      if (!jwtSecret || !UserModel) return rejectUpgrade(socket, '503 Service Unavailable', 'WebSocket authentication is unavailable');
+
+      let claims;
+      try {
+        claims = jwt.verify(tokenProtocols[0].slice('bearer.'.length), jwtSecret);
+      } catch {
+        return rejectUpgrade(socket, '401 Unauthorized', 'The bearer token is invalid or expired');
+      }
+      if (!claims || typeof claims.sub !== 'string' || claims.sub.length === 0) {
+        return rejectUpgrade(socket, '401 Unauthorized', 'The bearer token is invalid or expired');
+      }
+      let user;
+      try {
+        user = await UserModel.findById(claims.sub);
+      } catch {
+        return rejectUpgrade(socket, '503 Service Unavailable', 'WebSocket authentication is unavailable');
+      }
+      if (!user) return rejectUpgrade(socket, '401 Unauthorized', 'The account is not available');
+      if (user.role !== 'fan') return rejectUpgrade(socket, '403 Forbidden', 'Only fans can subscribe to match feeds');
+
+      const since = sinceValues.length === 0 ? null : Number(sinceValues[0]);
+      webSocketServer.handleUpgrade(request, socket, head, (client) => {
+        webSocketServer.emit('connection', client, request, { matchId, since });
+      });
+    })().catch(() => {
+      if (!socket.destroyed) rejectUpgrade(socket, '503 Service Unavailable', 'WebSocket authentication is unavailable');
     });
   });
 

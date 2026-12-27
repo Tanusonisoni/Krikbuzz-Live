@@ -13,7 +13,7 @@ const appendChatOnce = (messages, message) => messages.some((item) => item.id ==
   : [...messages, message].slice(-40);
 
 export default function MatchCentre() {
-  const { user } = useAuth();
+  const { user, token } = useAuth();
   const [match, setMatch] = useState(null);
   const [balls, setBalls] = useState([]);
   const [leaderboard, setLeaderboard] = useState([]);
@@ -63,10 +63,10 @@ export default function MatchCentre() {
   }, []);
 
   useEffect(() => {
-    if (!match?.matchId || !Number.isSafeInteger(match.lastSeq)) return undefined;
-    const live = connectLiveMatch({ url: liveSocketUrl(match.matchId, match.lastSeq), initialSeq: match.lastSeq, onEvent: applyEvent, onStatus: setConnection });
+    if (!token || !match?.matchId || !Number.isSafeInteger(match.lastSeq)) return undefined;
+    const live = connectLiveMatch({ url: liveSocketUrl(match.matchId, match.lastSeq), token, initialSeq: match.lastSeq, onEvent: applyEvent, onStatus: setConnection });
     return () => live.close();
-  }, [match?.matchId, applyEvent]);
+  }, [match?.matchId, token, applyEvent]);
 
   const nextOver = useMemo(() => Math.floor((match?.legalBalls || 0) / 6) + 1, [match?.legalBalls]);
   const statusLabel = match?.status === 'live' ? 'LIVE MATCH' : 'MATCH CENTRE';

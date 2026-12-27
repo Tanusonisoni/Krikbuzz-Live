@@ -64,10 +64,21 @@ export function createMatchesRouter({
       since = Number(value);
     }
 
+    let limit;
+    if (request.query.limit !== undefined) {
+      const value = request.query.limit;
+      if (typeof value !== 'string' || !/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) < 1 || Number(value) > 500) {
+        return sendError(response, 400, 'INVALID_LIMIT', 'limit must be an integer from 1 to 500');
+      }
+      limit = Number(value);
+    }
+
     try {
       const match = await MatchModel.findOne({ matchId: id }).lean();
       if (!match) return sendError(response, 404, 'MATCH_NOT_FOUND', 'Match not found');
-      const balls = await BallModel.find({ matchId: id, seq: { $gt: since } }).sort({ seq: 1 }).lean();
+      let query = BallModel.find({ matchId: id, seq: { $gt: since } }).sort({ seq: 1 });
+      if (limit !== undefined) query = query.limit(limit);
+      const balls = await query.lean();
       return response.json({ balls });
     } catch (error) {
       return next(error);

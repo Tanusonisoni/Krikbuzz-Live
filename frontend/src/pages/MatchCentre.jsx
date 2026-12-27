@@ -8,6 +8,9 @@ import { useAuth } from '../context/AuthContext.jsx';
 
 const buckets = ['0-5', '6-10', '11+'];
 const fmtOvers = (legalBalls = 0) => `${Math.floor(legalBalls / 6)}.${legalBalls % 6}`;
+const appendChatOnce = (messages, message) => messages.some((item) => item.id === message.id)
+  ? messages
+  : [...messages, message].slice(-40);
 
 export default function MatchCentre() {
   const { user } = useAuth();
@@ -33,7 +36,7 @@ export default function MatchCentre() {
       setBalls((old) => [event, ...old.filter((item) => item.seq !== event.seq)].slice(0, 24));
     }
     if (event.type === 'commentary') setBalls((old) => old.map((item) => item.seq === event.seq ? { ...item, commentary: event.commentary } : item));
-    if (event.type === 'chat' && event.chat) setChat((old) => [...old, event.chat].slice(-40));
+    if (event.type === 'chat' && event.chat) setChat((old) => appendChatOnce(old, event.chat));
     if (event.type === 'leaderboard') setLeaderboard(event.leaderboard || []);
   }, []);
 
@@ -80,7 +83,7 @@ export default function MatchCentre() {
     event.preventDefault(); setFormError(''); setNotice(''); setBusy('chat');
     try {
       const { data } = await api.post(`/matches/${encodeURIComponent(match.matchId)}/chat`, { text: chatText });
-      setChat((old) => [...old, data.chat].slice(-40)); setChatText('');
+      setChat((old) => appendChatOnce(old, data.chat)); setChatText('');
     } catch (error) { setFormError(errorMessage(error)); }
     finally { setBusy(''); }
   }

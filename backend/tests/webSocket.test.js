@@ -160,6 +160,35 @@ test('connection without since sends current state, then only buffered and futur
   }
 });
 
+test('required /ws query path replays missed deliveries and validates one matchId', async () => {
+  const context = await createHub({ ballDocs: [ball(3)] });
+  const url = new URL(context.url);
+  url.pathname = '/ws';
+  url.searchParams.set('matchId', 'demo');
+  url.searchParams.set('since', '2');
+  const socket = connectFan(url.toString());
+  context.socket = socket;
+  const received = collect(socket);
+  try {
+    await new Promise((resolve, reject) => { socket.once('open', resolve); socket.once('error', reject); });
+    await received.until(1);
+    assert.deepEqual(received.messages.map((message) => message.seq), [3]);
+
+    const invalidUrl = new URL(context.url);
+    invalidUrl.pathname = '/ws';
+    invalidUrl.search = '?matchId=demo&matchId=other';
+    const invalidSocket = connectFan(invalidUrl.toString());
+    const status = await new Promise((resolve, reject) => {
+      invalidSocket.once('unexpected-response', (_request, response) => { response.resume(); resolve(response.statusCode); });
+      invalidSocket.once('open', () => reject(new Error('duplicate matchId unexpectedly opened')));
+      invalidSocket.once('error', () => {});
+    });
+    assert.equal(status, 400);
+  } finally {
+    await cleanup(context);
+  }
+});
+
 test('future since is rejected with a clear websocket error', async () => {
   const context = await createHub();
   const socket = connectFan(`${context.url}?since=4`);

@@ -51,14 +51,20 @@ export function attachMatchWebSocketServer(server, {
       } catch {
         return rejectUpgrade(socket, '400 Bad Request', 'Invalid websocket URL');
       }
-      const match = /^\/ws\/matches\/([^/]+)$/.exec(url.pathname);
-      if (!match) return rejectUpgrade(socket, '404 Not Found', 'Unknown websocket path');
-
       let matchId;
-      try {
-        matchId = decodeURIComponent(match[1]);
-      } catch {
-        return rejectUpgrade(socket, '400 Bad Request', 'Invalid matchId');
+      if (url.pathname === '/ws') {
+        const matchIds = url.searchParams.getAll('matchId');
+        if (matchIds.length !== 1) return rejectUpgrade(socket, '400 Bad Request', 'matchId must be supplied exactly once');
+        matchId = matchIds[0];
+      } else {
+        const match = /^\/ws\/matches\/([^/]+)$/.exec(url.pathname);
+        if (!match) return rejectUpgrade(socket, '404 Not Found', 'Unknown websocket path');
+        if (url.searchParams.has('matchId')) return rejectUpgrade(socket, '400 Bad Request', 'matchId must be supplied in the path or query, not both');
+        try {
+          matchId = decodeURIComponent(match[1]);
+        } catch {
+          return rejectUpgrade(socket, '400 Bad Request', 'Invalid matchId');
+        }
       }
       if (!matchIdPattern.test(matchId)) return rejectUpgrade(socket, '400 Bad Request', 'Invalid matchId');
       const sinceValues = url.searchParams.getAll('since');

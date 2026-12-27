@@ -15,7 +15,9 @@ export function errorMessage(error) {
 export function liveSocketUrl(matchId, since) {
   const url = new URL(baseURL);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-  url.pathname = `/ws/matches/${encodeURIComponent(matchId)}`;
-  url.search = `?since=${encodeURIComponent(since)}`;
+  url.pathname = '/ws';
+  url.search = '';
+  url.searchParams.set('matchId', matchId);
+  if (since !== null && since !== undefined) url.searchParams.set('since', String(since));
   return url.toString();
 }

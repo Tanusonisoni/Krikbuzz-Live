@@ -4,6 +4,9 @@ import { sendError } from '../services/errors.js';
 import { Prediction } from '../models/prediction.js';
 import { User } from '../models/user.js';
 import { buildLeaderboard, placePrediction as savePrediction } from '../services/predictions.js';
+import { Chat } from '../models/chat.js';
+import { createChatService } from '../services/chat.js';
+import { sharedChatRateLimiter } from '../services/chatRateLimiter.js';
 
 const matchIdPattern = /^[a-zA-Z0-9_-]{1,64}$/;
 
@@ -11,11 +14,15 @@ export function createMatchesRouter({
   MatchModel,
   BallModel,
   PredictionModel = Prediction,
+  ChatModel = Chat,
   UserModel = User,
   authenticate,
   simulateDelivery,
   placePrediction = savePrediction,
   leaderboardBuilder = buildLeaderboard,
+  chatRateLimiter = sharedChatRateLimiter,
+  moderator,
+  chatSender = createChatService({ MatchModel, ChatModel, rateLimiter: chatRateLimiter, moderator }),
 }) {
   const router = Router();
 
@@ -90,6 +97,22 @@ export function createMatchesRouter({
       if (!match) return sendError(response, 404, 'MATCH_NOT_FOUND', 'Match not found');
       const leaderboard = await leaderboardBuilder({ PredictionModel, UserModel, matchId: id });
       return response.json({ leaderboard });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  router.post('/:id/chat', authenticate, requireRole('fan'), async (request, response, next) => {
+    const { id } = request.params;
+    if (!matchIdPattern.test(id)) return sendError(response, 400, 'INVALID_MATCH_ID', 'matchId must be 1 to 64 letters, digits, underscores, or hyphens');
+    try {
+      const chat = await chatSender({
+        userId: request.user.id,
+        name: request.user.name,
+        matchId: id,
+        text: request.body?.text,
+      });
+      return response.status(201).json({ chat });
     } catch (error) {
       return next(error);
     }

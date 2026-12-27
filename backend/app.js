@@ -10,6 +10,7 @@ import { createMatchesRouter } from './routes/matches.js';
 import { createAuthenticate } from './middleware/authenticate.js';
 import { recordDelivery } from './services/deliveries.js';
 import { generateDelivery } from './services/simulator.js';
+import { moderateChat } from './services/moderation.js';
 
 export const app = express();
 
@@ -31,6 +32,7 @@ app.use('/matches', createMatchesRouter({
   BallModel: Ball,
   authenticate,
   simulateDelivery: (matchId) => recordDelivery(matchId, generateDelivery()),
+  moderator: moderateChat,
 }));
 
 app.use((_request, response) => {

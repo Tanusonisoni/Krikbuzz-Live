@@ -9,10 +9,12 @@ import { connectRedisEventBridge } from './services/redisEvents.js';
 import { Match } from './models/match.js';
 import { Ball } from './models/ball.js';
 import { attachMatchWebSocketServer } from './services/webSocketHub.js';
+import { closeSharedChatRateLimiter, configureSharedChatRateLimiter, createRedisChatRateLimiter } from './services/chatRateLimiter.js';
 
 await mongoose.connect(process.env.MONGODB_URI);
 await ensureDemoMatch();
 const redisBridge = config.redisUrl ? await connectRedisEventBridge(config.redisUrl) : null;
+if (redisBridge) configureSharedChatRateLimiter(createRedisChatRateLimiter(redisBridge.publisher));
 const server = app.listen(config.port, () => console.log(`Krikbuzz Live API listening on port ${config.port}`));
 const webSocketHub = attachMatchWebSocketServer(server, { MatchModel: Match, BallModel: Ball, allowedOrigin: config.clientUrl });
 const stopSimulator = config.redisUrl
@@ -24,6 +26,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
     await stopSimulator();
     await webSocketHub.close();
     await new Promise((resolve) => server.close(resolve));
+    closeSharedChatRateLimiter();
     await redisBridge?.close();
     await mongoose.disconnect();
   });

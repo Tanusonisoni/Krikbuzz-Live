@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { Ball } from '../models/ball.js';
 import { Match } from '../models/match.js';
 import { AppError } from './errors.js';
+import { matchEvents } from './matchEvents.js';
 import {
   applyDelivery,
   deliveryCoordinates,
@@ -46,6 +47,7 @@ export function normalizeDelivery(input) {
 export function createDeliveryService({
   MatchModel = Match,
   BallModel = Ball,
+  eventBus = matchEvents,
   startSession = () => mongoose.startSession(),
 } = {}) {
   return async function recordDelivery(matchId, input) {
@@ -74,6 +76,7 @@ export function createDeliveryService({
         );
         if (!updated) throw new AppError(409, 'SEQUENCE_CONFLICT', 'Another delivery updated this match; retry the request');
 
+        const score = scoreSnapshot(updated);
         const ballDocument = {
           matchId,
           seq: updated.lastSeq,
@@ -81,10 +84,12 @@ export function createDeliveryService({
           over,
           ball,
           ...delivery,
+          score,
         };
         const [savedBall] = await BallModel.create([ballDocument], { session });
-        recorded = { ball: savedBall.toObject ? savedBall.toObject() : savedBall, score: scoreSnapshot(updated) };
+        recorded = { ball: savedBall.toObject ? savedBall.toObject() : savedBall, score };
       });
+      eventBus.publish(matchId, { type: 'ball', ...recorded.ball, score: recorded.score });
       return recorded;
     } catch (error) {
       if (error?.code === 11000) throw new AppError(409, 'SEQUENCE_CONFLICT', 'A delivery already uses this sequence number');

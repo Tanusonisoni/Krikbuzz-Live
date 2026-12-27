@@ -7,6 +7,20 @@ const extrasSchema = new mongoose.Schema({
   legBye: { type: Number, min: 0, default: 0 },
 }, { _id: false });
 
+const scoreSchema = new mongoose.Schema({
+  matchId: { type: String, required: true },
+  teamA: { type: String, required: true },
+  teamB: { type: String, required: true },
+  status: { type: String, enum: ['live', 'complete'], required: true },
+  innings: { type: Number, required: true },
+  runs: { type: Number, required: true },
+  wickets: { type: Number, required: true },
+  legalBalls: { type: Number, required: true },
+  overs: { type: String, required: true },
+  runRate: { type: Number, required: true },
+  lastSeq: { type: Number, required: true },
+}, { _id: false });
+
 const ballSchema = new mongoose.Schema({
   matchId: { type: String, required: true, index: true },
   seq: { type: Number, required: true, min: 1 },
@@ -20,6 +34,7 @@ const ballSchema = new mongoose.Schema({
   isLegal: { type: Boolean, required: true },
   wicket: { type: String, default: null },
   commentary: { type: String, required: true, trim: true, minlength: 1 },
+  score: { type: scoreSchema, required: true },
 }, { timestamps: { createdAt: true, updatedAt: false } });
 
 ballSchema.index({ matchId: 1, seq: 1 }, { unique: true });

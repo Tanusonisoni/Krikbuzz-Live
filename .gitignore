@@ -5,5 +5,6 @@ coverage/
 .env.*
 !.env.example
 .venv/
+__pycache__/
 loadtest/results*.csv
 npm-debug.log*

@@ -43,7 +43,8 @@ The frontend runs at `http://localhost:5173`; the API defaults to
 production frontend build. The Vite build fails if this value is missing, so a
 deployed client cannot silently point back to localhost. `GEMINI_API_KEY` and
 `GEMINI_MODEL` enable Gemini features; without them, delivery commentary stays
-on the persisted template and chat moderation uses the local fallback. The
+on the persisted template. Chat moderation fails closed if its Gemini provider
+is unavailable, so messages are not saved or broadcast. The
 backend requires `MONGODB_URI` and `JWT_SECRET`; production also requires
 `CLIENT_URL` and `REDIS_URL`.
 
@@ -188,6 +189,15 @@ local run. This run had no Redis and does not verify multi-instance fan-out or
 a cloud deployment. Do not use the Locust driver against production data
 without intending to create simulated balls.
 
+## Evaluation documents
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [API documentation](docs/API_DOCUMENTATION.md)
+- [WebSocket replay and reconnect](docs/WEBSOCKET_DOCUMENTATION.md)
+- [Test report and service-dependent checks](docs/TEST_REPORT.md)
+- [Evaluation walkthrough and verified reference XI](docs/EVALUATION_WALKTHROUGH.md)
+- [Final submission audit](docs/FINAL_SUBMISSION_AUDIT.md)
+
 ## Scaling note: 100,000 fans
 
 At 100,000 connected fans, WebSocket fan-out and per-instance socket memory
@@ -216,7 +226,7 @@ marked manual or not run. Test names refer to the files in `backend/tests/`.
 | MongoDB demo-match upsert and API startup | Local replica set startup; `/matches` succeeded for 50 Locust users | PASS |
 | Extras, legal balls, overs, run rate, innings rollover, sequence persistence | `matches.test.js` scoring and delivery tests | PASS |
 | Simulator output, repeat interval and stop | `matches.test.js` | PASS |
-| Persistent striker/non-striker rotation, dismissal handling, active bowler rotation and innings roster changes | `matches.test.js` lifecycle tests; admin-only current-innings lineup API/UI | PARTIAL — real demo batting and bowling orders must be entered by an admin |
+| Persistent striker/non-striker rotation, dismissal handling, active bowler rotation and innings roster changes | `matches.test.js` lifecycle tests; admin-only current/next-innings lineup API/UI | PARTIAL — real demo batting and bowling orders must be entered by an admin |
 | Batting dismissals, persisted bowling figures and completed partnerships | `scorecards.test.js`, persisted match/ball projection | PARTIAL — existing historical deliveries lack bowler and partnership records |
 | Ask the Match partnership answer/refusal | `ai.test.js` persisted partnership facts | PARTIAL — only available after pair lifecycle has real roster data |
 | Admin simulator control, lineup configuration and role authorization | Admin page reads match state and calls protected simulate/lineup endpoints; backend fan/admin tests | PASS for supported controls; background simulator waits for real lineup configuration |
@@ -232,10 +242,10 @@ marked manual or not run. Test names refer to the files in `backend/tests/`.
 | 50-client load target (p50/p95/max, missing/duplicate, replay) | 20-second Locust run; 450 delivery/client samples | PASS locally: p50 23.50 ms, p95 30.74 ms, max 34.50 ms; 0 missing, 0 duplicate; replay 50/50 |
 | Render/Vercel deployment and non-sleeping runtime | Blueprint/config review only | NOT DEPLOYED; paid Render is required for no idle sleep |
 
-The current unfinished setup item is entering real per-innings batting and
-bowling rosters for the demo through the admin page; the source repository
-contains no such roster and no player names were invented. Historical records cannot gain
-bowling or partnership details that were never stored. The current unfinished
+The reference XI and setup commands are documented in the evaluation
+walkthrough. The roster was not persisted in this pass because no local MongoDB
+or API service was running; no player names were inserted into the database.
+Historical records cannot gain bowling or partnership details that were never stored. The current unfinished
 verification items are a live two-instance Redis test, real MongoDB/Atlas and
 Gemini checks, browser-level accessibility review, and deployment smoke checks.
 These remain BLOCKED/PENDING until performed against the real services. The 50-client result above is local only. The

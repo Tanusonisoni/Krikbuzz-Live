@@ -12,13 +12,16 @@ export default function AdminPage() {
   const [match, setMatch] = useState(null);
   const [battingText, setBattingText] = useState('');
   const [bowlingText, setBowlingText] = useState('');
+  const [lineupInnings, setLineupInnings] = useState(null);
   useEffect(() => {
     let active = true;
     api.get('/api/matches').then(({ data }) => {
       if (!active) return;
       const demo = data.find((item) => item.matchId === 'demo') ?? null;
       setMatch(demo);
-      const roster = demo?.inningsRosters?.find((item) => item.innings === demo.innings);
+      const selectedInnings = demo?.innings ?? null;
+      setLineupInnings(selectedInnings);
+      const roster = demo?.inningsRosters?.find((item) => item.innings === selectedInnings);
       if (roster) {
         setBattingText(roster.battingOrder.join('\n'));
         setBowlingText(roster.bowlingOrder.join('\n'));
@@ -42,13 +45,20 @@ export default function AdminPage() {
     event.preventDefault(); setBusy(true); setMessage(''); setError('');
     try {
       const splitNames = (value) => value.split('\n').map((name) => name.trim()).filter(Boolean);
-      const { data } = await api.put(`/api/matches/demo/lineup/${match.innings}`, {
+      const { data } = await api.put(`/api/matches/demo/lineup/${lineupInnings}`, {
         battingOrder: splitNames(battingText), bowlingOrder: splitNames(bowlingText),
       });
       setMessage(`Real player orders saved for innings ${data.innings}.`);
       setMatch((previous) => ({ ...previous, inningsRosters: [...(previous.inningsRosters || []).filter((item) => item.innings !== data.innings), data] }));
     } catch (requestError) { setError(errorMessage(requestError)); }
     finally { setBusy(false); }
+  }
+
+  function selectLineup(innings) {
+    setLineupInnings(innings);
+    const roster = match?.inningsRosters?.find((item) => item.innings === innings);
+    setBattingText(roster?.battingOrder?.join('\n') ?? '');
+    setBowlingText(roster?.bowlingOrder?.join('\n') ?? '');
   }
 
   return <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
@@ -60,10 +70,11 @@ export default function AdminPage() {
         <Link to="/" className="rounded-xl border border-white/15 px-4 py-2.5 text-sm font-semibold text-slate-300">View match</Link>
       </div>
       {match && <form onSubmit={saveLineup} className="mt-6 grid gap-3 border-t border-white/10 pt-5 sm:grid-cols-2">
+        <label className="text-sm font-semibold sm:col-span-2">Configure lineup for innings<select value={lineupInnings ?? match.innings} onChange={(event) => selectLineup(Number(event.target.value))} className="field mt-2"><option value={match.innings}>Current innings ({match.innings})</option><option value={match.innings + 1}>Next innings ({match.innings + 1})</option></select></label>
         <label className="text-sm font-semibold">Real batting order, one name per line<textarea required rows={6} maxLength={1200} value={battingText} onChange={(event) => setBattingText(event.target.value)} className="field mt-2 resize-y" placeholder="Enter the confirmed innings batting order" /></label>
         <label className="text-sm font-semibold">Real bowling order, one name per line<textarea required rows={6} maxLength={1200} value={bowlingText} onChange={(event) => setBowlingText(event.target.value)} className="field mt-2 resize-y" placeholder="Enter the confirmed bowling rotation" /></label>
         <p className="text-xs text-slate-500 sm:col-span-2">Use confirmed player names. The simulator does not create player identities.</p>
-        <button type="submit" disabled={busy || !match} className="w-fit rounded-xl border border-white/15 px-4 py-2.5 text-sm font-semibold text-slate-200 disabled:opacity-50">{busy ? 'Saving…' : `Save innings ${match.innings} roster`}</button>
+        <button type="submit" disabled={busy || !match} className="w-fit rounded-xl border border-white/15 px-4 py-2.5 text-sm font-semibold text-slate-200 disabled:opacity-50">{busy ? 'Saving…' : `Save innings ${lineupInnings ?? match.innings} roster`}</button>
       </form>}
       {message && <p className="mt-4 text-sm text-lime" role="status">{message}</p>}
       {error && <p className="mt-4 text-sm text-red-200" role="alert">{error}</p>}

@@ -129,9 +129,9 @@ test('required /api/matches and ball-history paths return the expected shapes', 
 test('demo match seeding is an idempotent upsert with the required identifier and live defaults', async () => {
   let observed;
   const expected = {
-    matchId: 'demo', teamA: 'Chennai Comets', teamB: 'Mumbai Meteors', status: 'live',
-    teamAId: 'chennai-comets', teamBId: 'mumbai-meteors',
-    battingTeam: 'Chennai Comets', bowlingTeam: 'Mumbai Meteors', target: null,
+    matchId: 'demo', teamA: 'Australia', teamB: 'India', status: 'live',
+    teamAId: 'australia', teamBId: 'india',
+    battingTeam: 'Australia', bowlingTeam: 'India', target: null,
     innings: 1, inningsLimit: 0, inningsScores: [], result: null,
     runs: 0, wickets: 0, legalBalls: 0, currentOverRuns: 0,
     lastSeq: 0, lockedInnings: null, lockedOver: null, predictionRevision: 0, oversLimit: 20,
@@ -141,7 +141,7 @@ test('demo match seeding is an idempotent upsert with the required identifier an
   const insertDefaults = { ...expected };
   delete insertDefaults.status;
   assert.deepEqual(observed[1].$setOnInsert, insertDefaults);
-  assert.deepEqual(observed[1].$set, { inningsLimit: 0, teamAId: 'chennai-comets', teamBId: 'mumbai-meteors' });
+  assert.deepEqual(observed[1].$set, { inningsLimit: 0 });
   assert.equal(observed[2].upsert, true);
 });
 
@@ -374,7 +374,7 @@ test('admin simulate route rejects fans and lets an authenticated admin create a
   assert.equal(success.body.ball.seq, 5);
 });
 
-test('admin lineup route persists only validated current-innings rosters and rejects fans', async () => {
+test('admin lineup route persists validated current or next innings rosters and rejects fans', async () => {
   let match = { matchId: 'demo', status: 'live', innings: 1, lastSeq: 4, inningsRosters: [], dismissedBatters: [] };
   const app = express();
   app.use(express.json());
@@ -396,6 +396,11 @@ test('admin lineup route persists only validated current-innings rosters and rej
   const saved = await request(app).put('/api/matches/demo/lineup/1').set('x-role', 'admin').send(body);
   assert.equal(saved.status, 200);
   assert.deepEqual(match.inningsRosters[0], { innings: 1, ...body });
+  const nextBody = { battingOrder: ['Confirmed Australian A', 'Confirmed Australian B'], bowlingOrder: ['Confirmed Indian A'] };
+  const next = await request(app).put('/api/matches/demo/lineup/2').set('x-role', 'admin').send(nextBody);
+  assert.equal(next.status, 200);
+  assert.deepEqual(match.inningsRosters.find((item) => item.innings === 2), { innings: 2, ...nextBody });
+  assert.equal((await request(app).put('/api/matches/demo/lineup/3').set('x-role', 'admin').send(nextBody)).status, 409);
 });
 
 test('simulator output contains scoring inputs without fabricating a batter identity', () => {
@@ -445,7 +450,7 @@ test('simulator stops after the match is complete and demo startup does not revi
 
   let update;
   await ensureDemoMatch({ findOneAndUpdate: async (...args) => { update = args; return { status: 'complete' }; } });
-  assert.deepEqual(update[1].$set, { inningsLimit: 0, teamAId: 'chennai-comets', teamBId: 'mumbai-meteors' });
+  assert.deepEqual(update[1].$set, { inningsLimit: 0 });
   assert.equal(update[1].$set.status, undefined);
 });
 

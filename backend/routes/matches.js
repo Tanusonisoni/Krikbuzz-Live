@@ -121,10 +121,12 @@ export function createMatchesRouter({
     try {
       const match = await MatchModel.findOne({ matchId: id }).lean();
       if (!match) return sendError(response, 404, 'MATCH_NOT_FOUND', 'Match not found');
-      if (match.status !== 'live' || match.innings !== innings) return sendError(response, 409, 'LINEUP_LOCKED', 'A lineup can only be set for the current live innings');
-      if ((match.striker && !battingOrder.includes(match.striker)) || (match.nonStriker && !battingOrder.includes(match.nonStriker))
+      if (match.status !== 'live' || innings < match.innings || innings > match.innings + 1) {
+        return sendError(response, 409, 'LINEUP_LOCKED', 'A lineup can only be set for the current or next live innings');
+      }
+      if (innings === match.innings && ((match.striker && !battingOrder.includes(match.striker)) || (match.nonStriker && !battingOrder.includes(match.nonStriker))
         || (match.activeBowler && !bowlingOrder.includes(match.activeBowler))
-        || (match.dismissedBatters ?? []).some((name) => !battingOrder.includes(name))) {
+        || (match.dismissedBatters ?? []).some((name) => !battingOrder.includes(name)))) {
         return sendError(response, 409, 'LINEUP_CONFLICT', 'The lineup must preserve all current and dismissed player state');
       }
       const inningsRosters = [...(match.inningsRosters ?? []).filter((item) => item.innings !== innings), { innings, battingOrder, bowlingOrder }];

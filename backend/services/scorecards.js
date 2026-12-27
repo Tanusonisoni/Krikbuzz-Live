@@ -37,6 +37,14 @@ export function createScorecardService({ MatchModel = Match, BallModel = Ball } 
           { $match: { wicket: { $ne: null } } },
           { $group: { _id: { innings: '$innings', name: { $ifNull: ['$dismissedBatter', '$batter'] } }, dismissal: { $first: '$wicket' } } },
         ],
+        fallOfWickets: [
+          { $match: { wicket: { $ne: null } } },
+          { $sort: { innings: 1, seq: 1 } },
+          { $project: {
+            _id: 0, innings: 1, batter: { $ifNull: ['$dismissedBatter', '$batter'] },
+            dismissal: '$wicket', runs: '$score.runs', over: 1, ball: 1,
+          } },
+        ],
         bowlers: [
           { $match: { bowler: { $type: 'string' } } },
           { $group: {
@@ -65,6 +73,7 @@ export function createScorecardService({ MatchModel = Match, BallModel = Ball } 
       batters: [],
       bowlers: [],
       partnerships: [],
+      fallOfWickets: [],
     }]));
     for (const row of facts.innings ?? []) {
       const innings = row._id;
@@ -78,6 +87,7 @@ export function createScorecardService({ MatchModel = Match, BallModel = Ball } 
         batters: [],
         bowlers: [],
         partnerships: [],
+        fallOfWickets: [],
       });
     }
     if (!inningsByNumber.has(match.innings)) {
@@ -91,6 +101,7 @@ export function createScorecardService({ MatchModel = Match, BallModel = Ball } 
         batters: [],
         bowlers: [],
         partnerships: [],
+        fallOfWickets: [],
       });
     }
     for (const batter of facts.batters ?? []) {
@@ -115,6 +126,29 @@ export function createScorecardService({ MatchModel = Match, BallModel = Ball } 
         innings.batters.push(batter);
       }
       batter.dismissal = { type: dismissed.dismissal };
+    }
+    for (const innings of inningsByNumber.values()) {
+      if (innings.innings === match.innings) {
+        innings.currentPartnership = match.currentPartnership ?? null;
+        for (const name of [match.striker, match.nonStriker].filter(Boolean)) {
+          if (!innings.batters.some((batter) => batter.name === name)) {
+            innings.batters.push({ name, runs: 0, ballsFaced: 0, fours: 0, sixes: 0, strikeRate: 0, dismissal: null });
+          }
+        }
+      }
+      for (const batter of innings.batters) batter.notOut = !batter.dismissal;
+    }
+    for (const event of facts.fallOfWickets ?? []) {
+      const innings = inningsByNumber.get(event.innings);
+      if (!innings) continue;
+      innings.fallOfWickets.push({
+        wicket: innings.fallOfWickets.length + 1,
+        batter: event.batter,
+        dismissal: event.dismissal,
+        ...(Number.isFinite(event.runs) ? { score: event.runs } : {}),
+        over: Number.isSafeInteger(event.over) && Number.isSafeInteger(event.ball)
+          ? `${Math.max(0, event.over - 1)}.${Math.max(0, event.ball - 1)}` : null,
+      });
     }
     for (const partnership of match.partnerships ?? []) {
       const innings = inningsByNumber.get(partnership.innings);

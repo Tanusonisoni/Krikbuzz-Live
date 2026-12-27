@@ -7,17 +7,15 @@ export async function ensureDemoMatch(MatchModel = Match) {
       // Keep the demo perpetual and never revive a match explicitly marked complete.
       $set: {
         inningsLimit: 0,
-        teamAId: 'chennai-comets',
-        teamBId: 'mumbai-meteors',
       },
       $setOnInsert: {
         matchId: 'demo',
-        teamA: 'Chennai Comets',
-        teamB: 'Mumbai Meteors',
-        teamAId: 'chennai-comets',
-        teamBId: 'mumbai-meteors',
-        battingTeam: 'Chennai Comets',
-        bowlingTeam: 'Mumbai Meteors',
+        teamA: 'Australia',
+        teamB: 'India',
+        teamAId: 'australia',
+        teamBId: 'india',
+        battingTeam: 'Australia',
+        bowlingTeam: 'India',
         target: null,
         innings: 1,
         inningsLimit: 0,

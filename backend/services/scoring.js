@@ -6,6 +6,12 @@ export function runRate(runs, legalBalls) {
   return legalBalls === 0 ? 0 : (runs * 6) / legalBalls;
 }
 
+export function teamIdentifier(name) {
+  if (typeof name !== 'string') return null;
+  const identifier = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  return identifier || null;
+}
+
 export function deliveryTotal(batterRuns, extras = {}) {
   const keys = ['wide', 'noBall', 'bye', 'legBye'];
   if (!Number.isSafeInteger(batterRuns) || batterRuns < 0) throw new TypeError('Batter runs must be a non-negative integer');
@@ -29,12 +35,27 @@ export function applyDelivery(match, delivery) {
   const legalBalls = match.legalBalls + (delivery.isLegal ? 1 : 0);
   const inningsComplete = wickets >= 10 || legalBalls >= match.oversLimit * 6;
 
-  const updated = { ...match, runs, wickets, legalBalls, completedInnings: null };
+  const battingFirst = match.innings % 2 === 1;
+  const battingTeam = battingFirst ? match.teamA : match.teamB;
+  const bowlingTeam = battingFirst ? match.teamB : match.teamA;
+  const firstInningsRuns = (match.inningsScores ?? []).find((score) => score.innings === 1)?.runs;
+  const updated = {
+    ...match,
+    teamAId: match.teamAId ?? teamIdentifier(match.teamA),
+    teamBId: match.teamBId ?? teamIdentifier(match.teamB),
+    battingTeam,
+    bowlingTeam,
+    target: match.target ?? (match.innings === 2 && firstInningsRuns !== undefined ? firstInningsRuns + 1 : null),
+    runs,
+    wickets,
+    legalBalls,
+    completedInnings: null,
+  };
   if (!inningsComplete) return updated;
 
   const completedInnings = {
     innings: match.innings,
-    team: match.innings % 2 === 1 ? match.teamA : match.teamB,
+    team: battingTeam,
     runs,
     wickets,
     legalBalls,
@@ -62,6 +83,9 @@ export function applyDelivery(match, delivery) {
   return {
     ...updated,
     innings: match.innings + 1,
+    battingTeam: (match.innings + 1) % 2 === 1 ? match.teamA : match.teamB,
+    bowlingTeam: (match.innings + 1) % 2 === 1 ? match.teamB : match.teamA,
+    target: match.innings + 1 === 2 ? runs + 1 : null,
     runs: 0,
     wickets: 0,
     legalBalls: 0,
@@ -69,12 +93,18 @@ export function applyDelivery(match, delivery) {
 }
 
 export function scoreSnapshot(match) {
+  const firstInningsRuns = (match.inningsScores ?? []).find((score) => score.innings === 1)?.runs;
   return {
     matchId: match.matchId,
     teamA: match.teamA,
     teamB: match.teamB,
+    teamAId: match.teamAId ?? teamIdentifier(match.teamA),
+    teamBId: match.teamBId ?? teamIdentifier(match.teamB),
+    battingTeam: match.innings % 2 === 1 ? match.teamA : match.teamB,
+    bowlingTeam: match.innings % 2 === 1 ? match.teamB : match.teamA,
     status: match.status,
     result: match.result ?? null,
+    target: match.target ?? (match.innings === 2 && firstInningsRuns !== undefined ? firstInningsRuns + 1 : null),
     innings: match.innings,
     runs: match.runs,
     wickets: match.wickets,

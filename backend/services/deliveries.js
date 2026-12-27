@@ -117,6 +117,11 @@ export function createDeliveryService({
           {
             $inc: { lastSeq: 1 },
             $set: {
+              teamAId: next.teamAId,
+              teamBId: next.teamBId,
+              battingTeam: next.battingTeam,
+              bowlingTeam: next.bowlingTeam,
+              target: next.target,
               status: next.status ?? match.status,
               innings: next.innings,
               runs: next.runs,

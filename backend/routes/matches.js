@@ -8,6 +8,7 @@ import { Chat } from '../models/chat.js';
 import { createChatService } from '../services/chat.js';
 import { sharedChatRateLimiter } from '../services/chatRateLimiter.js';
 import { createAskMatchService } from '../services/askMatch.js';
+import { teamIdentifier } from '../services/scoring.js';
 
 const matchIdPattern = /^[a-zA-Z0-9_-]{1,64}$/;
 
@@ -31,7 +32,18 @@ export function createMatchesRouter({
   router.get('/', async (_request, response, next) => {
     try {
       const matches = await MatchModel.find({}).sort({ createdAt: 1 }).lean();
-      return response.json(matches);
+      return response.json(matches.map((match) => {
+        const battingFirst = match.innings % 2 === 1;
+        const firstInningsRuns = (match.inningsScores ?? []).find((score) => score.innings === 1)?.runs;
+        return {
+          ...match,
+          teamAId: match.teamAId ?? teamIdentifier(match.teamA),
+          teamBId: match.teamBId ?? teamIdentifier(match.teamB),
+          battingTeam: battingFirst ? match.teamA : match.teamB,
+          bowlingTeam: battingFirst ? match.teamB : match.teamA,
+          target: match.target ?? (match.innings === 2 && firstInningsRuns !== undefined ? firstInningsRuns + 1 : null),
+        };
+      }));
     } catch (error) {
       return next(error);
     }

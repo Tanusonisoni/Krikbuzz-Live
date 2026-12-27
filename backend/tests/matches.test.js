@@ -60,6 +60,10 @@ test('GET /matches returns the seeded demo match', async () => {
   const response = await request(createApp()).get('/matches');
   assert.equal(response.status, 200);
   assert.equal(response.body[0].matchId, 'demo');
+  assert.deepEqual([
+    response.body[0].teamAId, response.body[0].teamBId,
+    response.body[0].battingTeam, response.body[0].bowlingTeam, response.body[0].target,
+  ], ['a', 'b', 'A', 'B', null]);
 });
 
 test('ball history returns ascending sequence numbers strictly after since', async () => {
@@ -125,6 +129,8 @@ test('demo match seeding is an idempotent upsert with the required identifier an
   let observed;
   const expected = {
     matchId: 'demo', teamA: 'Chennai Comets', teamB: 'Mumbai Meteors', status: 'live',
+    teamAId: 'chennai-comets', teamBId: 'mumbai-meteors',
+    battingTeam: 'Chennai Comets', bowlingTeam: 'Mumbai Meteors', target: null,
     innings: 1, inningsLimit: 0, inningsScores: [], result: null,
     runs: 0, wickets: 0, legalBalls: 0, currentOverRuns: 0,
     lastSeq: 0, lockedInnings: null, lockedOver: null, predictionRevision: 0, oversLimit: 20,
@@ -134,7 +140,7 @@ test('demo match seeding is an idempotent upsert with the required identifier an
   const insertDefaults = { ...expected };
   delete insertDefaults.status;
   assert.deepEqual(observed[1].$setOnInsert, insertDefaults);
-  assert.deepEqual(observed[1].$set, { inningsLimit: 0 });
+  assert.deepEqual(observed[1].$set, { inningsLimit: 0, teamAId: 'chennai-comets', teamBId: 'mumbai-meteors' });
   assert.equal(observed[2].upsert, true);
 });
 
@@ -156,11 +162,14 @@ test('run rate uses legal balls and a completed innings rolls over once without 
     innings: 2, runs: 0, wickets: 0, legalBalls: 0, lastSeq: 120,
   });
   assert.deepEqual(next.inningsScores, [{ innings: 1, team: 'A', runs: 47, wickets: 10, legalBalls: 119 }]);
+  assert.deepEqual([next.battingTeam, next.bowlingTeam, next.target], ['B', 'A', 48]);
   assert.equal(next.status, undefined);
   assert.equal(next.completedInnings, 1);
   const snapshot = scoreSnapshot({ ...match, runs: 28, wickets: 2, legalBalls: 14 });
   assert.equal(snapshot.overs, '2.2');
   assert.equal(snapshot.runRate, 12);
+  assert.deepEqual([snapshot.teamAId, snapshot.teamBId], ['a', 'b']);
+  assert.deepEqual([snapshot.battingTeam, snapshot.bowlingTeam, snapshot.target], ['A', 'B', null]);
 });
 
 test('the final innings persists completion and a cricket result', () => {
@@ -171,6 +180,7 @@ test('the final innings persists completion and a cricket result', () => {
   }, { runs: 5, isLegal: true, wicket: 'run out' });
   assert.equal(next.status, 'complete');
   assert.equal(next.result, 'B won by 1 run');
+  assert.equal(next.target, 151);
   assert.equal(next.innings, 2);
   assert.deepEqual([next.runs, next.wickets, next.legalBalls], [151, 10, 120]);
   assert.equal(next.completedInnings, 2);
@@ -359,7 +369,7 @@ test('simulator stops after the match is complete and demo startup does not revi
 
   let update;
   await ensureDemoMatch({ findOneAndUpdate: async (...args) => { update = args; return { status: 'complete' }; } });
-  assert.deepEqual(update[1].$set, { inningsLimit: 0 });
+  assert.deepEqual(update[1].$set, { inningsLimit: 0, teamAId: 'chennai-comets', teamBId: 'mumbai-meteors' });
   assert.equal(update[1].$set.status, undefined);
 });
 

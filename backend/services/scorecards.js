@@ -33,6 +33,21 @@ export function createScorecardService({ MatchModel = Match, BallModel = Ball } 
           } },
           { $sort: { '_id.innings': 1, runs: -1, '_id.name': 1 } },
         ],
+        bowlers: [
+          { $match: { bowler: { $type: 'string' } } },
+          { $group: {
+            _id: { innings: '$innings', name: '$bowler', over: '$over' },
+            runs: { $sum: { $subtract: ['$runs', { $add: [{ $ifNull: ['$extras.bye', 0] }, { $ifNull: ['$extras.legBye', 0] }] }] } },
+            legalBalls: { $sum: { $cond: ['$isLegal', 1, 0] } },
+            wickets: { $sum: { $cond: [{ $in: ['$wicket', ['bowled', 'caught', 'lbw', 'stumped']] }, 1, 0] } },
+          } },
+          { $group: {
+            _id: { innings: '$_id.innings', name: '$_id.name' },
+            runs: { $sum: '$runs' }, legalBalls: { $sum: '$legalBalls' }, wickets: { $sum: '$wickets' },
+            overs: { $push: { legalBalls: '$legalBalls', runs: '$runs' } },
+          } },
+          { $sort: { '_id.innings': 1, '_id.name': 1 } },
+        ],
       } },
     ]);
 
@@ -44,6 +59,7 @@ export function createScorecardService({ MatchModel = Match, BallModel = Ball } 
       legalBalls: row.legalBalls,
       extras: { wides: 0, noBalls: 0, byes: 0, legByes: 0 },
       batters: [],
+      bowlers: [],
     }]));
     for (const row of facts.innings ?? []) {
       const innings = row._id;
@@ -55,6 +71,7 @@ export function createScorecardService({ MatchModel = Match, BallModel = Ball } 
         legalBalls: row.legalBalls,
         extras: { wides: row.wides, noBalls: row.noBalls, byes: row.byes, legByes: row.legByes },
         batters: [],
+        bowlers: [],
       });
     }
     if (!inningsByNumber.has(match.innings)) {
@@ -66,6 +83,7 @@ export function createScorecardService({ MatchModel = Match, BallModel = Ball } 
         legalBalls: match.legalBalls,
         extras: { wides: 0, noBalls: 0, byes: 0, legByes: 0 },
         batters: [],
+        bowlers: [],
       });
     }
     for (const batter of facts.batters ?? []) {
@@ -78,6 +96,18 @@ export function createScorecardService({ MatchModel = Match, BallModel = Ball } 
         fours: batter.fours,
         sixes: batter.sixes,
         strikeRate: batter.ballsFaced === 0 ? 0 : Math.round((batter.runs * 1000) / batter.ballsFaced) / 10,
+      });
+    }
+    for (const bowler of facts.bowlers ?? []) {
+      const innings = inningsByNumber.get(bowler._id.innings);
+      if (!innings) continue;
+      innings.bowlers.push({
+        name: bowler._id.name,
+        overs: `${Math.floor(bowler.legalBalls / 6)}.${bowler.legalBalls % 6}`,
+        maidens: bowler.overs.filter((over) => over.legalBalls === 6 && over.runs === 0).length,
+        runs: bowler.runs,
+        wickets: bowler.wickets,
+        economy: bowler.legalBalls === 0 ? 0 : Math.round((bowler.runs * 6 * 100) / bowler.legalBalls) / 100,
       });
     }
     const scorecards = [...inningsByNumber.values()]

@@ -70,6 +70,7 @@ export function normalizeDelivery(input) {
     runs,
     batterRuns: input.batterRuns,
     batter: input.batter.trim(),
+    ...(typeof input.bowler === 'string' && input.bowler.trim() ? { bowler: input.bowler.trim() } : {}),
     extras,
     isLegal: isLegalDelivery(extras),
     wicket,

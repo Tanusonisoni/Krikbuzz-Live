@@ -28,6 +28,7 @@ test('scorecard endpoint derives innings, extras, and batter figures from persis
             { _id: { innings: 1, name: 'A. Sharma' }, runs: 82, ballsFaced: 61, fours: 8, sixes: 3 },
             { _id: { innings: 2, name: 'R. Patel' }, runs: 6, ballsFaced: 3, fours: 1, sixes: 0 },
           ],
+          bowlers: [{ _id: { innings: 2, name: 'M. Khan' }, runs: 6, legalBalls: 3, wickets: 1, overs: [{ legalBalls: 3, runs: 6 }] }],
         }];
       },
     },
@@ -47,6 +48,9 @@ test('scorecard endpoint derives innings, extras, and batter figures from persis
     name: 'A. Sharma', runs: 82, ballsFaced: 61, fours: 8, sixes: 3, strikeRate: 134.4,
   });
   assert.equal(response.body.lastSeq, 12);
+  assert.deepEqual(response.body.scorecards[1].bowlers[0], {
+    name: 'M. Khan', overs: '0.3', maidens: 0, runs: 6, wickets: 1, economy: 12,
+  });
 });
 
 test('scorecard endpoint returns 404 for an unknown match', async () => {

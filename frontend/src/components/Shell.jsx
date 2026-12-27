@@ -11,6 +11,7 @@ export default function Shell({ children }) {
         </Link>
         <nav aria-label="Main navigation" className="flex items-center gap-3 text-sm">
           <NavLink to="/" className={({ isActive }) => `rounded-lg px-3 py-2 ${isActive ? 'bg-white/10 text-lime' : 'text-slate-300 hover:text-white'}`}>Match centre</NavLink>
+          {user?.role === 'admin' && <NavLink to="/admin" className={({ isActive }) => `rounded-lg px-3 py-2 ${isActive ? 'bg-white/10 text-lime' : 'text-slate-300 hover:text-white'}`}>Admin</NavLink>}
           {user ? <><span className="hidden text-slate-400 sm:inline">{user.name}</span><button className="rounded-lg border border-white/15 px-3 py-2 text-slate-300 hover:bg-white/10" onClick={signOut}>Log out</button></> : <><Link className="rounded-lg px-3 py-2 text-slate-300 hover:text-white" to="/login">Log in</Link><Link className="rounded-lg bg-lime px-3 py-2 font-bold text-ink" to="/signup">Sign up</Link></>}
         </nav>
       </div>

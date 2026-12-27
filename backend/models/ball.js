@@ -36,6 +36,7 @@ const ballSchema = new mongoose.Schema({
   runs: { type: Number, required: true, min: 0 },
   batterRuns: { type: Number, required: true, min: 0 },
   batter: { type: String, required: true, trim: true },
+  bowler: { type: String, default: null, trim: true },
   extras: { type: extrasSchema, default: () => ({}) },
   isLegal: { type: Boolean, required: true },
   wicket: { type: String, default: null },

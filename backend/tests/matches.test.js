@@ -91,6 +91,14 @@ test('required /api/matches and ball-history paths return the expected shapes', 
     BallModel: {
       find: ({ matchId, seq }) => query(ballDocs.filter((ball) => ball.matchId === matchId && ball.seq > seq.$gt).sort((a, b) => a.seq - b.seq)),
     },
+    ChatModel: {
+      find: () => ({
+        sort() { return this; },
+        limit() { return this; },
+        populate() { return this; },
+        lean: async () => [],
+      }),
+    },
     authenticate: (request, _response, next) => {
       request.user = { id: 'api-user', role: request.path.endsWith('/simulate') ? 'admin' : 'fan' };
       next();
@@ -105,6 +113,7 @@ test('required /api/matches and ball-history paths return the expected shapes', 
   const history = await request(app).get('/api/matches/demo/balls?since=2');
   assert.equal(history.status, 200);
   assert.deepEqual(history.body.balls.map((ball) => ball.seq), [3, 4]);
+  assert.deepEqual((await request(app).get('/api/matches/demo/chat')).body, { chats: [] });
   assert.deepEqual((await request(app).post('/api/matches/demo/predictions').send({ innings: 1, over: 1, bucket: '0-5' })).body, { saved: true });
   assert.deepEqual((await request(app).get('/api/matches/demo/leaderboard')).body, { leaderboard: [{ rank: 1, name: 'Fan', points: 10 }] });
   assert.deepEqual((await request(app).post('/api/matches/demo/chat').send({ text: 'hello' })).body, { chat: { id: 'chat-1', text: 'hello' } });

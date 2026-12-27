@@ -189,3 +189,40 @@ test('chat endpoint is fan-only and returns a saved chat event shape', async () 
   assert.equal((await request(app).post('/matches/demo/chat')
     .set('Authorization', `Bearer ${adminToken}`).send({ text: 'Hello' })).status, 403);
 });
+
+test('chat history returns the latest bounded messages in chronological order', async () => {
+  const rows = [
+    { _id: 'chat-3', userId: { _id: 'fan-1', name: 'Ada' }, matchId: 'demo', text: 'third', createdAt: new Date('2026-12-27T00:00:03Z') },
+    { _id: 'chat-2', userId: { _id: 'fan-2', name: 'Bo' }, matchId: 'demo', text: 'second', createdAt: new Date('2026-12-27T00:00:02Z') },
+    { _id: 'chat-1', userId: { _id: 'fan-1', name: 'Ada' }, matchId: 'demo', text: 'first', createdAt: new Date('2026-12-27T00:00:01Z') },
+  ];
+  let requestedLimit;
+  const app = express();
+  app.use('/api/matches', createMatchesRouter({
+    MatchModel: { findOne: () => ({ lean: async () => ({ matchId: 'demo' }) }) },
+    BallModel: { aggregate: async () => [] },
+    ChatModel: {
+      find: (filter) => {
+        assert.deepEqual(filter, { matchId: 'demo' });
+        const query = {
+          sort(value) { assert.deepEqual(value, { createdAt: -1 }); return this; },
+          limit(value) { requestedLimit = value; return this; },
+          populate(path, fields) { assert.equal(path, 'userId'); assert.equal(fields, 'name'); return this; },
+          lean: async () => rows.slice(0, requestedLimit),
+        };
+        return query;
+      },
+    },
+    authenticate: (_request, _response, next) => next(),
+    simulateDelivery: async () => ({}),
+    chatSender: async () => ({}),
+  }));
+  const response = await request(app).get('/api/matches/demo/chat?limit=2');
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body.chats.map(({ id, name, text }) => ({ id, name, text })), [
+    { id: 'chat-2', name: 'Bo', text: 'second' },
+    { id: 'chat-3', name: 'Ada', text: 'third' },
+  ]);
+  assert.equal(requestedLimit, 2);
+  assert.equal((await request(app).get('/api/matches/demo/chat?limit=101')).status, 400);
+});

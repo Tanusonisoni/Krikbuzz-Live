@@ -104,6 +104,39 @@ export function createMatchesRouter({
     }
   });
 
+  router.get('/:id/chat', async (request, response, next) => {
+    const { id } = request.params;
+    if (!matchIdPattern.test(id)) return sendError(response, 400, 'INVALID_MATCH_ID', 'matchId must be 1 to 64 letters, digits, underscores, or hyphens');
+    let limit = 40;
+    if (request.query.limit !== undefined) {
+      const value = request.query.limit;
+      if (typeof value !== 'string' || !/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) < 1 || Number(value) > 100) {
+        return sendError(response, 400, 'INVALID_LIMIT', 'limit must be an integer from 1 to 100');
+      }
+      limit = Number(value);
+    }
+    try {
+      const match = await MatchModel.findOne({ matchId: id }).lean();
+      if (!match) return sendError(response, 404, 'MATCH_NOT_FOUND', 'Match not found');
+      const stored = await ChatModel.find({ matchId: id })
+        .sort({ createdAt: -1 })
+        .limit(limit)
+        .populate('userId', 'name')
+        .lean();
+      const chats = stored.reverse().map((chat) => ({
+        id: String(chat._id),
+        userId: String(chat.userId?._id || chat.userId),
+        name: chat.userId?.name || 'Fan',
+        matchId: chat.matchId,
+        text: chat.text,
+        createdAt: chat.createdAt,
+      }));
+      return response.json({ chats });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
   router.post('/:id/chat', authenticate, requireRole('fan'), async (request, response, next) => {
     const { id } = request.params;
     if (!matchIdPattern.test(id)) return sendError(response, 400, 'INVALID_MATCH_ID', 'matchId must be 1 to 64 letters, digits, underscores, or hyphens');

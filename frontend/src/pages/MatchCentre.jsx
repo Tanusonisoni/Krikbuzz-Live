@@ -48,14 +48,16 @@ export default function MatchCentre() {
         const { data } = await api.get('/matches');
         const selected = data.find((item) => item.matchId === 'demo') || data[0];
         if (!selected) throw new Error('No matches are available yet. Please try again shortly.');
-        const [history, board] = await Promise.all([
+        const [history, board, chatHistory] = await Promise.all([
           api.get(`/matches/${encodeURIComponent(selected.matchId)}/balls`, { params: { since: Math.max(0, selected.lastSeq - 24) } }),
           api.get(`/matches/${encodeURIComponent(selected.matchId)}/leaderboard`),
+          api.get(`/matches/${encodeURIComponent(selected.matchId)}/chat`, { params: { limit: 40 } }),
         ]);
         if (!active) return;
         setMatch(selected);
         setBalls((history.data.balls || []).reverse());
         setLeaderboard(board.data.leaderboard || []);
+        setChat(chatHistory.data.chats || []);
       } catch (error) { if (active) setPageError(errorMessage(error)); }
       finally { if (active) setLoading(false); }
     })();

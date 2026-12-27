@@ -374,6 +374,30 @@ test('admin simulate route rejects fans and lets an authenticated admin create a
   assert.equal(success.body.ball.seq, 5);
 });
 
+test('admin lineup route persists only validated current-innings rosters and rejects fans', async () => {
+  let match = { matchId: 'demo', status: 'live', innings: 1, lastSeq: 4, inningsRosters: [], dismissedBatters: [] };
+  const app = express();
+  app.use(express.json());
+  app.use('/api/matches', createMatchesRouter({
+    MatchModel: {
+      findOne: () => query({ ...match }),
+      findOneAndUpdate: (_filter, update) => {
+        match = { ...match, ...update.$set };
+        return { lean: async () => ({ ...match }) };
+      },
+    },
+    BallModel: { find: () => query([]) },
+    authenticate: (request, _response, next) => { request.user = { id: 'user', role: request.headers['x-role'] || 'fan' }; next(); },
+    simulateDelivery: async () => ({}),
+  }));
+  const body = { battingOrder: ['Confirmed Batter A', 'Confirmed Batter B'], bowlingOrder: ['Confirmed Bowler A'] };
+  assert.equal((await request(app).put('/api/matches/demo/lineup/1').set('x-role', 'fan').send(body)).status, 403);
+  assert.equal((await request(app).put('/api/matches/demo/lineup/1').set('x-role', 'admin').send({ ...body, battingOrder: ['A', 'A'] })).status, 422);
+  const saved = await request(app).put('/api/matches/demo/lineup/1').set('x-role', 'admin').send(body);
+  assert.equal(saved.status, 200);
+  assert.deepEqual(match.inningsRosters[0], { innings: 1, ...body });
+});
+
 test('simulator output contains scoring inputs without fabricating a batter identity', () => {
   const delivery = generateDelivery(() => 0.5);
   assert.equal(Object.hasOwn(delivery, 'batter'), false);
@@ -405,13 +429,19 @@ test('simulator stops after the match is complete and demo startup does not revi
   await stop();
   assert.equal(attempts, 1);
 
-  let rosterFailures = 0;
+  let configured = false;
+  let rosterAttempts = 0;
+  let resolveRosterRecorded;
+  const rosterRecorded = new Promise((resolve) => { resolveRosterRecorded = resolve; });
   const rosterStop = startSimulator(async () => {
-    rosterFailures += 1;
-    throw Object.assign(new Error('No configured batter is available'), { code: 'BATTING_ROSTER_EXHAUSTED' });
+    if (!configured) throw Object.assign(new Error('No configured batter is available'), { code: 'BATTER_UNAVAILABLE' });
+    rosterAttempts += 1;
+    resolveRosterRecorded();
   }, { intervalMs: 1 });
+  setTimeout(() => { configured = true; }, 5);
+  await rosterRecorded;
   await rosterStop();
-  assert.equal(rosterFailures, 1);
+  assert.ok(rosterAttempts > 0);
 
   let update;
   await ensureDemoMatch({ findOneAndUpdate: async (...args) => { update = args; return { status: 'complete' }; } });

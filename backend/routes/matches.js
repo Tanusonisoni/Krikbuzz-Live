@@ -106,6 +106,38 @@ export function createMatchesRouter({
     }
   });
 
+  router.put('/:id/lineup/:innings', authenticate, requireRole('admin'), async (request, response, next) => {
+    const { id } = request.params;
+    const innings = Number(request.params.innings);
+    if (!matchIdPattern.test(id)) return sendError(response, 400, 'INVALID_MATCH_ID', 'matchId must be 1 to 64 letters, digits, underscores, or hyphens');
+    if (!Number.isSafeInteger(innings) || innings < 1) return sendError(response, 400, 'INVALID_INNINGS', 'innings must be a positive integer');
+    const cleanOrder = (value, min) => Array.isArray(value) && value.length >= min && value.length <= 11
+      && value.every((name) => typeof name === 'string' && name.trim().length > 0 && name.trim().length <= 80)
+      && new Set(value.map((name) => name.trim().toLowerCase())).size === value.length
+      ? value.map((name) => name.trim()) : null;
+    const battingOrder = cleanOrder(request.body?.battingOrder, 2);
+    const bowlingOrder = cleanOrder(request.body?.bowlingOrder, 1);
+    if (!battingOrder || !bowlingOrder) return sendError(response, 422, 'INVALID_LINEUP', 'Provide 2 to 11 unique batters and 1 to 11 unique bowlers by name');
+    try {
+      const match = await MatchModel.findOne({ matchId: id }).lean();
+      if (!match) return sendError(response, 404, 'MATCH_NOT_FOUND', 'Match not found');
+      if (match.status !== 'live' || match.innings !== innings) return sendError(response, 409, 'LINEUP_LOCKED', 'A lineup can only be set for the current live innings');
+      if ((match.striker && !battingOrder.includes(match.striker)) || (match.nonStriker && !battingOrder.includes(match.nonStriker))
+        || (match.activeBowler && !bowlingOrder.includes(match.activeBowler))
+        || (match.dismissedBatters ?? []).some((name) => !battingOrder.includes(name))) {
+        return sendError(response, 409, 'LINEUP_CONFLICT', 'The lineup must preserve all current and dismissed player state');
+      }
+      const inningsRosters = [...(match.inningsRosters ?? []).filter((item) => item.innings !== innings), { innings, battingOrder, bowlingOrder }];
+      const updated = await MatchModel.findOneAndUpdate(
+        { matchId: id, innings, status: 'live', lastSeq: match.lastSeq },
+        { $set: { inningsRosters } },
+        { new: true, runValidators: true },
+      ).lean();
+      if (!updated) return sendError(response, 409, 'LINEUP_CONFLICT', 'Match state changed; reload and retry');
+      return response.json({ matchId: id, innings, battingOrder, bowlingOrder });
+    } catch (error) { return next(error); }
+  });
+
   router.post('/:id/predictions', authenticate, requireRole('fan'), async (request, response, next) => {
     const { id } = request.params;
     if (!matchIdPattern.test(id)) return sendError(response, 400, 'INVALID_MATCH_ID', 'matchId must be 1 to 64 letters, digits, underscores, or hyphens');

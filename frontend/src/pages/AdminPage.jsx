@@ -10,10 +10,19 @@ export default function AdminPage() {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [match, setMatch] = useState(null);
+  const [battingText, setBattingText] = useState('');
+  const [bowlingText, setBowlingText] = useState('');
   useEffect(() => {
     let active = true;
     api.get('/api/matches').then(({ data }) => {
-      if (active) setMatch(data.find((item) => item.matchId === 'demo') ?? null);
+      if (!active) return;
+      const demo = data.find((item) => item.matchId === 'demo') ?? null;
+      setMatch(demo);
+      const roster = demo?.inningsRosters?.find((item) => item.innings === demo.innings);
+      if (roster) {
+        setBattingText(roster.battingOrder.join('\n'));
+        setBowlingText(roster.bowlingOrder.join('\n'));
+      }
     }).catch((requestError) => { if (active) setError(errorMessage(requestError)); });
     return () => { active = false; };
   }, []);
@@ -29,6 +38,19 @@ export default function AdminPage() {
     finally { setBusy(false); }
   }
 
+  async function saveLineup(event) {
+    event.preventDefault(); setBusy(true); setMessage(''); setError('');
+    try {
+      const splitNames = (value) => value.split('\n').map((name) => name.trim()).filter(Boolean);
+      const { data } = await api.put(`/api/matches/demo/lineup/${match.innings}`, {
+        battingOrder: splitNames(battingText), bowlingOrder: splitNames(bowlingText),
+      });
+      setMessage(`Real player orders saved for innings ${data.innings}.`);
+      setMatch((previous) => ({ ...previous, inningsRosters: [...(previous.inningsRosters || []).filter((item) => item.innings !== data.innings), data] }));
+    } catch (requestError) { setError(errorMessage(requestError)); }
+    finally { setBusy(false); }
+  }
+
   return <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
     <Panel title="Admin match controls" eyebrow="Demo simulator">
       <p className="text-sm text-slate-300">The background simulator runs independently. Use this control to request one delivery through the protected admin API.</p>
@@ -37,6 +59,12 @@ export default function AdminPage() {
         <button type="button" onClick={simulate} disabled={busy} className="rounded-xl bg-lime px-4 py-2.5 text-sm font-extrabold text-ink disabled:opacity-50">{busy ? 'Recording…' : 'Simulate one delivery'}</button>
         <Link to="/" className="rounded-xl border border-white/15 px-4 py-2.5 text-sm font-semibold text-slate-300">View match</Link>
       </div>
+      {match && <form onSubmit={saveLineup} className="mt-6 grid gap-3 border-t border-white/10 pt-5 sm:grid-cols-2">
+        <label className="text-sm font-semibold">Real batting order, one name per line<textarea required rows={6} maxLength={1200} value={battingText} onChange={(event) => setBattingText(event.target.value)} className="field mt-2 resize-y" placeholder="Enter the confirmed innings batting order" /></label>
+        <label className="text-sm font-semibold">Real bowling order, one name per line<textarea required rows={6} maxLength={1200} value={bowlingText} onChange={(event) => setBowlingText(event.target.value)} className="field mt-2 resize-y" placeholder="Enter the confirmed bowling rotation" /></label>
+        <p className="text-xs text-slate-500 sm:col-span-2">Use confirmed player names. The simulator does not create player identities.</p>
+        <button type="submit" disabled={busy || !match} className="w-fit rounded-xl border border-white/15 px-4 py-2.5 text-sm font-semibold text-slate-200 disabled:opacity-50">{busy ? 'Saving…' : `Save innings ${match.innings} roster`}</button>
+      </form>}
       {message && <p className="mt-4 text-sm text-lime" role="status">{message}</p>}
       {error && <p className="mt-4 text-sm text-red-200" role="alert">{error}</p>}
     </Panel>

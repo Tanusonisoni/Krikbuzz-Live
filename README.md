@@ -216,6 +216,10 @@ marked manual or not run. Test names refer to the files in `backend/tests/`.
 | MongoDB demo-match upsert and API startup | Local replica set startup; `/matches` succeeded for 50 Locust users | PASS |
 | Extras, legal balls, overs, run rate, innings rollover, sequence persistence | `matches.test.js` scoring and delivery tests | PASS |
 | Simulator output, repeat interval and stop | `matches.test.js` | PASS |
+| Persistent striker/non-striker rotation, dismissal handling, active bowler rotation and innings roster changes | `matches.test.js` lifecycle tests with configured rosters; demo has no real roster configured | PARTIAL — roster-dependent demo lifecycle pending real batting and bowling orders |
+| Batting dismissals, persisted bowling figures and completed partnerships | `scorecards.test.js`, persisted match/ball projection | PARTIAL — existing historical deliveries lack bowler and partnership records |
+| Ask the Match partnership answer/refusal | `ai.test.js` persisted partnership facts | PARTIAL — only available after pair lifecycle has real roster data |
+| Admin simulator control and role authorization | Admin page calls the existing protected simulate endpoint; backend fan/admin test | PASS for single-delivery admin control; no start/stop API exists |
 | Prediction lock, duplicate, all bucket scores, idempotent scoring and leaderboard | `predictions.test.js` | PASS |
 | Chat validation, rate limit, moderation fallback, persist-before-broadcast, fan role | `chat.test.js` | PASS |
 | WebSocket replay/live interleaving, gap repair, order, de-duplication and state-only connect | `webSocket.test.js`, `liveSocketClient.test.js` | PASS |
@@ -228,7 +232,11 @@ marked manual or not run. Test names refer to the files in `backend/tests/`.
 | 50-client load target (p50/p95/max, missing/duplicate, replay) | 20-second Locust run; 450 delivery/client samples | PASS locally: p50 23.50 ms, p95 30.74 ms, max 34.50 ms; 0 missing, 0 duplicate; replay 50/50 |
 | Render/Vercel deployment and non-sleeping runtime | Blueprint/config review only | NOT DEPLOYED; paid Render is required for no idle sleep |
 
-The current unfinished verification items are a live two-instance Redis test,
-real MongoDB/Atlas and Gemini checks, browser-level accessibility review, and
-deployment smoke checks. The 50-client result above is local only. The
+The current unfinished implementation item is configuring real per-innings
+batting and bowling rosters for the demo; the source repository contains no such
+roster and no player names were invented. Historical records cannot gain
+bowling or partnership details that were never stored. The current unfinished
+verification items are a live two-instance Redis test, real MongoDB/Atlas and
+Gemini checks, browser-level accessibility review, and deployment smoke checks.
+These remain BLOCKED/PENDING until performed against the real services. The 50-client result above is local only. The
 deployment templates are prepared but no service has been published.

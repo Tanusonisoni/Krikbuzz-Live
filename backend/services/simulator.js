@@ -39,6 +39,7 @@ export function startSimulator(record = async () => {}, { intervalMs = 1500, ran
       try {
         await record('demo', generateDelivery(random));
       } catch (error) {
+        if (error?.code === 'MATCH_NOT_LIVE') break;
         onError(error);
       }
       if (stopped) break;

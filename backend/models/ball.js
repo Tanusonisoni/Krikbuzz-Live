@@ -12,6 +12,7 @@ const scoreSchema = new mongoose.Schema({
   teamA: { type: String, required: true },
   teamB: { type: String, required: true },
   status: { type: String, enum: ['live', 'complete'], required: true },
+  result: { type: String, default: null },
   innings: { type: Number, required: true },
   runs: { type: Number, required: true },
   wickets: { type: Number, required: true },

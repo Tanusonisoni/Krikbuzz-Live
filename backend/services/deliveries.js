@@ -110,18 +110,21 @@ export function createDeliveryService({
         }
         const overRuns = savedOverRuns + delivery.runs;
         const next = applyDelivery(match, delivery);
-        const inningsEnded = next.innings !== match.innings;
+        const inningsEnded = next.completedInnings !== null;
         const overCompleted = inningsEnded || (delivery.isLegal && (match.legalBalls + 1) % 6 === 0);
         const updated = await MatchModel.findOneAndUpdate(
-          { matchId, lastSeq: match.lastSeq },
+          { matchId, status: 'live', lastSeq: match.lastSeq },
           {
             $inc: { lastSeq: 1 },
             $set: {
+              status: next.status ?? match.status,
               innings: next.innings,
               runs: next.runs,
               wickets: next.wickets,
               legalBalls: next.legalBalls,
               currentOverRuns: overCompleted ? 0 : overRuns,
+              inningsScores: next.inningsScores ?? match.inningsScores ?? [],
+              result: next.result ?? match.result ?? null,
               lockedInnings: match.innings,
               lockedOver: over,
             },
@@ -157,7 +160,7 @@ export function createDeliveryService({
           ball: savedBall.toObject ? savedBall.toObject() : savedBall,
           score,
           completedOver,
-          completedInnings: inningsEnded ? match.innings : null,
+          completedInnings: inningsEnded ? next.completedInnings : null,
         };
       });
       eventBus.publish(matchId, { type: 'ball', ...recorded.ball, score: recorded.score });

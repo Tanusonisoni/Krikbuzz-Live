@@ -4,7 +4,7 @@ dotenv.config();
 
 export function validateEnv(env = process.env) {
   const required = ['JWT_SECRET', 'MONGODB_URI'];
-  if (env.NODE_ENV === 'production') required.push('CLIENT_URL');
+  if (env.NODE_ENV === 'production') required.push('CLIENT_URL', 'REDIS_URL');
   const missing = required.filter((key) => !env[key]);
 
   if (missing.length > 0) {
@@ -19,6 +19,7 @@ export function validateEnv(env = process.env) {
     nodeEnv: env.NODE_ENV || 'development',
     clientUrl: env.CLIENT_URL || 'http://localhost:5173',
     jwtSecret: env.JWT_SECRET,
+    redisUrl: env.REDIS_URL || '',
   };
 }
 

@@ -4,21 +4,27 @@ import mongoose from 'mongoose';
 import { ensureDemoMatch } from './services/demoMatch.js';
 import { recordDelivery } from './services/deliveries.js';
 import { startSimulator } from './services/simulator.js';
+import { startRedisSimulatorCoordinator } from './services/simulatorCoordinator.js';
+import { connectRedisEventBridge } from './services/redisEvents.js';
 import { Match } from './models/match.js';
 import { Ball } from './models/ball.js';
 import { attachMatchWebSocketServer } from './services/webSocketHub.js';
 
 await mongoose.connect(process.env.MONGODB_URI);
 await ensureDemoMatch();
+const redisBridge = config.redisUrl ? await connectRedisEventBridge(config.redisUrl) : null;
 const server = app.listen(config.port, () => console.log(`Krikbuzz Live API listening on port ${config.port}`));
 const webSocketHub = attachMatchWebSocketServer(server, { MatchModel: Match, BallModel: Ball, allowedOrigin: config.clientUrl });
-const stopSimulator = startSimulator(recordDelivery);
+const stopSimulator = config.redisUrl
+  ? startRedisSimulatorCoordinator(redisBridge.publisher, recordDelivery)
+  : startSimulator(recordDelivery);
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.once(signal, async () => {
     await stopSimulator();
     await webSocketHub.close();
     await new Promise((resolve) => server.close(resolve));
+    await redisBridge?.close();
     await mongoose.disconnect();
   });
 }

@@ -102,10 +102,29 @@ export const placePrediction = createPredictionService();
 export async function buildLeaderboard({ PredictionModel = Prediction, UserModel = User, matchId }) {
   const rows = await PredictionModel.aggregate([
     { $match: { matchId } },
-    { $group: { _id: '$userId', points: { $sum: '$points' } } },
+    { $group: {
+      _id: '$userId',
+      points: { $sum: '$points' },
+      totalPredictions: { $sum: 1 },
+      completedPredictions: {
+        $sum: { $cond: [{ $ne: [{ $ifNull: ['$scoredAt', null] }, null] }, 1, 0] },
+      },
+      correctPredictions: {
+        $sum: {
+          $cond: [
+            { $and: [
+              { $ne: [{ $ifNull: ['$scoredAt', null] }, null] },
+              { $eq: ['$points', 10] },
+            ] },
+            1,
+            0,
+          ],
+        },
+      },
+    } },
     { $lookup: { from: UserModel.collection.name, localField: '_id', foreignField: '_id', as: 'user' } },
     { $unwind: '$user' },
-    { $project: { _id: 0, name: '$user.name', points: 1 } },
+    { $project: { _id: 0, name: '$user.name', points: 1, totalPredictions: 1, completedPredictions: 1, correctPredictions: 1 } },
     { $sort: { points: -1, name: 1 } },
   ]);
   let previousPoints;
@@ -114,6 +133,16 @@ export async function buildLeaderboard({ PredictionModel = Prediction, UserModel
     const rank = row.points === previousPoints ? previousRank : index + 1;
     previousPoints = row.points;
     previousRank = rank;
-    return { rank, name: row.name, points: row.points };
+    return {
+      rank,
+      name: row.name,
+      points: row.points,
+      totalPredictions: row.totalPredictions,
+      completedPredictions: row.completedPredictions,
+      correctPredictions: row.correctPredictions,
+      accuracy: row.completedPredictions > 0
+        ? Number(((row.correctPredictions / row.completedPredictions) * 100).toFixed(1))
+        : null,
+    };
   });
 }

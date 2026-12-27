@@ -154,22 +154,34 @@ test('the first wide locks an over and scores that over if the innings ends mid-
 
 test('over scoring is idempotent and leaderboard ranks tied points consistently', async () => {
   let scored = false;
+  let leaderboardPipeline;
   const PredictionModel = {
     find: () => ({ session: () => ({ lean: async () => scored ? [] : [{ _id: 'p1', bucket: '0-5' }] }) }),
     async updateOne() { scored = true; return { modifiedCount: 1 }; },
-    aggregate: async () => [
-      { name: 'Ada', points: 20 }, { name: 'Bo', points: 20 }, { name: 'Cal', points: 7 },
-    ],
+    aggregate: async (pipeline) => {
+      leaderboardPipeline = pipeline;
+      return [
+        { name: 'Ada', points: 20, totalPredictions: 4, completedPredictions: 2, correctPredictions: 1 },
+        { name: 'Bo', points: 20, totalPredictions: 2, completedPredictions: 2, correctPredictions: 2 },
+        { name: 'Cal', points: 7, totalPredictions: 3, completedPredictions: 1, correctPredictions: 0 },
+        { name: 'Dee', points: 0, totalPredictions: 2, completedPredictions: 0, correctPredictions: 0 },
+      ];
+    },
   };
   const args = { PredictionModel, matchId: 'demo', innings: 1, over: 1, runs: 4, session: {} };
   assert.equal(await scoreCompletedOver(args), 1);
   assert.equal(await scoreCompletedOver(args), 0);
   const leaderboard = await buildLeaderboard({ PredictionModel, UserModel: { collection: { name: 'users' } }, matchId: 'demo' });
   assert.deepEqual(leaderboard, [
-    { rank: 1, name: 'Ada', points: 20 },
-    { rank: 1, name: 'Bo', points: 20 },
-    { rank: 3, name: 'Cal', points: 7 },
+    { rank: 1, name: 'Ada', points: 20, totalPredictions: 4, completedPredictions: 2, correctPredictions: 1, accuracy: 50 },
+    { rank: 1, name: 'Bo', points: 20, totalPredictions: 2, completedPredictions: 2, correctPredictions: 2, accuracy: 100 },
+    { rank: 3, name: 'Cal', points: 7, totalPredictions: 3, completedPredictions: 1, correctPredictions: 0, accuracy: 0 },
+    { rank: 4, name: 'Dee', points: 0, totalPredictions: 2, completedPredictions: 0, correctPredictions: 0, accuracy: null },
   ]);
+  const group = leaderboardPipeline.find((stage) => stage.$group).$group;
+  assert.equal(group.totalPredictions.$sum, 1);
+  assert.ok(group.completedPredictions.$sum.$cond);
+  assert.ok(group.correctPredictions.$sum.$cond);
 });
 
 test('prediction endpoint is fan-only and leaderboard returns the contract shape', async () => {

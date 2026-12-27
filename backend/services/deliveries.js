@@ -36,7 +36,7 @@ export function normalizeDelivery(input) {
   } catch (error) {
     throw new AppError(422, 'INVALID_DELIVERY', error.message);
   }
-  if (typeof input.batter !== 'string' || input.batter.trim().length < 1 || input.batter.trim().length > 80) {
+  if (input.batter !== undefined && (typeof input.batter !== 'string' || input.batter.trim().length < 1 || input.batter.trim().length > 80)) {
     throw new AppError(422, 'INVALID_DELIVERY', 'A batter name of 1 to 80 characters is required');
   }
   if (input.wicket !== null && input.wicket !== undefined && (typeof input.wicket !== 'string' || input.wicket.trim().length < 1 || input.wicket.trim().length > 40)) {
@@ -76,7 +76,7 @@ export function normalizeDelivery(input) {
   return {
     runs,
     batterRuns: input.batterRuns,
-    batter: input.batter.trim(),
+    ...(typeof input.batter === 'string' ? { batter: input.batter.trim() } : {}),
     ...(typeof input.bowler === 'string' && input.bowler.trim() ? { bowler: input.bowler.trim() } : {}),
     extras,
     isLegal: isLegalDelivery(extras),
@@ -115,6 +115,9 @@ export function createDeliveryService({
         const availableBatters = (roster.battingOrder ?? []).filter((name) => !(match.dismissedBatters ?? []).includes(name));
         if (!match.striker && (match.dismissedBatters?.length ?? 0) > 0 && availableBatters.length === 0) {
           throw new AppError(409, 'BATTING_ROSTER_EXHAUSTED', 'No configured batter is available to enter');
+        }
+        if (!match.striker && !availableBatters[0] && !delivery.batter) {
+          throw new AppError(409, 'BATTER_UNAVAILABLE', 'A real striker or configured batting order is required');
         }
 
         const { over, ball } = deliveryCoordinates(match.legalBalls);

@@ -374,9 +374,9 @@ test('admin simulate route rejects fans and lets an authenticated admin create a
   assert.equal(success.body.ball.seq, 5);
 });
 
-test('simulator output includes batter, total scoring inputs, and commentary', () => {
+test('simulator output contains scoring inputs without fabricating a batter identity', () => {
   const delivery = generateDelivery(() => 0.5);
-  assert.equal(typeof delivery.batter, 'string');
+  assert.equal(Object.hasOwn(delivery, 'batter'), false);
   assert.equal(typeof delivery.batterRuns, 'number');
   assert.equal(typeof delivery.commentary, 'string');
 });

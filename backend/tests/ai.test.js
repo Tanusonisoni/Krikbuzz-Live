@@ -177,6 +177,10 @@ test('Ask the Match returns batter runs, sixes, and previous-over totals from pe
     'A. Sharma has scored 18 batter runs in innings 2.');
   assert.equal((await service({ matchId: 'demo', question: 'How many sixes has A. Sharma hit?' })).answer,
     'A. Sharma has hit 2 sixes in innings 2.');
+  assert.equal((await service({ matchId: 'demo', question: 'How many sixes have been hit?' })).answer,
+    '2 sixes have been hit in innings 2.');
+  assert.equal((await service({ matchId: 'demo', question: 'How many sixes did the team hit?' })).answer,
+    '2 sixes have been hit in innings 2.');
   assert.equal((await service({ matchId: 'demo', question: 'How many runs were scored in the previous over?' })).answer,
     'Over 2 added 12 runs in innings 2.');
   assert.deepEqual(previousOverQuery, { matchId: 'demo', innings: 2, over: 2 });

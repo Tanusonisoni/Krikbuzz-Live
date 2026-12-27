@@ -11,6 +11,7 @@ export function classifyMatchQuestion(question, batterStats = []) {
   const batter = batterStats.find((item) => text.includes(item.name.toLowerCase()));
   if (/previous over|last over|over before this/.test(text)) return 'previousOver';
   if (/six|sixes|maximum/.test(text) && batter) return 'batterSixes';
+  if (/total sixes|number of sixes|how many sixes (?:have (?:been (?:hit|scored)|we (?:hit|scored))|were (?:hit|scored)|did (?:we|the team|the batters?) (?:hit|score))/.test(text)) return 'totalSixes';
   if (/runs?/.test(text) && batter && !/run rate|scoring rate/.test(text)) return 'batterRuns';
   if (/how many (?:runs?|sixes) (?:did|has|have) .+|runs? by .+|did .+ score/.test(text)) return 'unknownBatter';
   if (/top scorer|top run.?scorer|most runs|highest scorer|who scored most/.test(text)) return 'topScorer';
@@ -33,6 +34,7 @@ export function groundedAnswer(kind, facts) {
   }
   if (kind === 'batterRuns') return `${facts.batter.name} has scored ${facts.batter.runs} batter runs in innings ${facts.innings}.`;
   if (kind === 'batterSixes') return `${facts.batter.name} has hit ${facts.batter.sixes} sixes in innings ${facts.innings}.`;
+  if (kind === 'totalSixes') return `${facts.totalSixes} sixes have been hit in innings ${facts.innings}.`;
   if (kind === 'previousOver') {
     return facts.previousOver
       ? `Over ${facts.previousOver.over} added ${facts.previousOver.runs} runs in innings ${facts.innings}.`
@@ -49,6 +51,7 @@ function answerIsGrounded(answer, kind, facts) {
     facts.overs, facts.runRate, String(Number(facts.runRate)),
     ...(facts.topScorer ? [String(facts.topScorer.runs)] : []),
     ...(facts.batter ? [String(facts.batter.runs), String(facts.batter.sixes)] : []),
+    ...(facts.totalSixes !== undefined ? [String(facts.totalSixes)] : []),
     ...(facts.previousOver ? [String(facts.previousOver.over), String(facts.previousOver.runs)] : []),
   ]);
   if (numbers.some((number) => !allowed.has(number))) return false;
@@ -97,6 +100,7 @@ export function createAskMatchService({
       overs: `${Math.floor(match.legalBalls / 6)}.${match.legalBalls % 6}`,
       runRate: runRate(match.runs, match.legalBalls).toFixed(2),
       topScorer: topScorer ? { name: topScorer._id, runs: topScorer.runs } : null,
+      totalSixes: batterStats.reduce((total, item) => total + item.sixes, 0),
     };
     const kind = classifyMatchQuestion(question.trim(), batterStats.map((item) => ({ name: item._id, runs: item.runs, sixes: item.sixes })));
     if (!kind) return { answer: refusal };
@@ -115,7 +119,7 @@ export function createAskMatchService({
         : null;
     }
     const fallback = groundedAnswer(kind, facts);
-    if (['topScorer', 'batterRuns', 'batterSixes', 'previousOver', 'unknownBatter'].includes(kind)) return { answer: fallback };
+    if (['topScorer', 'batterRuns', 'batterSixes', 'totalSixes', 'previousOver', 'unknownBatter'].includes(kind)) return { answer: fallback };
 
     try {
       const answer = await answerGenerator(question.trim(), kind, facts);

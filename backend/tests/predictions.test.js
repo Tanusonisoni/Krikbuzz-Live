@@ -135,6 +135,7 @@ test('the first wide locks an over and scores that over if the innings ends mid-
     UserModel: { collection: { name: 'users' } },
     eventBus: { publish: (_matchId, event) => published.push(event) },
     leaderboardBuilder: async () => [{ rank: 1, name: 'Fan', points: 10 }],
+    summaryJobs: { enqueue() {} },
     startSession: async () => session(),
   });
   const result = await service('demo', {

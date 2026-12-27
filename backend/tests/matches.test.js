@@ -139,6 +139,7 @@ test('delivery service allocates increasing sequence numbers and commits ball pl
     BallModel,
     PredictionModel: noPredictions,
     leaderboardBuilder: async () => [],
+    summaryJobs: { enqueue() {} },
     startSession: async () => ({ withTransaction: async (work) => work(), endSession: async () => {} }),
   });
   const first = await service('demo', {
@@ -173,6 +174,7 @@ test('delivery service rolls to the next innings but preserves the sequence coun
     BallModel: { async create([ball]) { savedBall = ball; return [ball]; } },
     PredictionModel: noPredictions,
     leaderboardBuilder: async () => [],
+    summaryJobs: { enqueue() {} },
     startSession: async () => ({ withTransaction: async (work) => work(), endSession: async () => {} }),
   });
   const result = await service('demo', {

@@ -6,6 +6,8 @@ import { User } from '../models/user.js';
 import { AppError } from './errors.js';
 import { matchEvents } from './matchEvents.js';
 import { buildLeaderboard, scoreCompletedOver } from './predictions.js';
+import { commentaryQueue } from './commentary.js';
+import { inningsSummaryQueue } from './inningsSummary.js';
 import {
   applyDelivery,
   deliveryCoordinates,
@@ -54,6 +56,8 @@ export function createDeliveryService({
   UserModel = User,
   eventBus = matchEvents,
   leaderboardBuilder = buildLeaderboard,
+  commentaryJobs = commentaryQueue,
+  summaryJobs = inningsSummaryQueue,
   startSession = () => mongoose.startSession(),
 } = {}) {
   return async function recordDelivery(matchId, input) {
@@ -121,9 +125,16 @@ export function createDeliveryService({
           });
           completedOver = { innings: match.innings, over, runs: overRuns, scoredPredictions };
         }
-        recorded = { ball: savedBall.toObject ? savedBall.toObject() : savedBall, score, completedOver };
+        recorded = {
+          ball: savedBall.toObject ? savedBall.toObject() : savedBall,
+          score,
+          completedOver,
+          completedInnings: inningsEnded ? match.innings : null,
+        };
       });
       eventBus.publish(matchId, { type: 'ball', ...recorded.ball, score: recorded.score });
+      if (process.env.GEMINI_API_KEY && process.env.GEMINI_MODEL) commentaryJobs.enqueue(recorded.ball);
+      if (recorded.completedInnings !== null) summaryJobs.enqueue(matchId, recorded.completedInnings);
       if (recorded.completedOver) {
         try {
           const leaderboard = await leaderboardBuilder({ PredictionModel, UserModel, matchId });

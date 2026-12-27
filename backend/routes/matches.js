@@ -7,6 +7,7 @@ import { buildLeaderboard, placePrediction as savePrediction } from '../services
 import { Chat } from '../models/chat.js';
 import { createChatService } from '../services/chat.js';
 import { sharedChatRateLimiter } from '../services/chatRateLimiter.js';
+import { createAskMatchService } from '../services/askMatch.js';
 
 const matchIdPattern = /^[a-zA-Z0-9_-]{1,64}$/;
 
@@ -23,6 +24,7 @@ export function createMatchesRouter({
   chatRateLimiter = sharedChatRateLimiter,
   moderator,
   chatSender = createChatService({ MatchModel, ChatModel, rateLimiter: chatRateLimiter, moderator }),
+  askMatch = createAskMatchService({ MatchModel, BallModel }),
 }) {
   const router = Router();
 
@@ -113,6 +115,17 @@ export function createMatchesRouter({
         text: request.body?.text,
       });
       return response.status(201).json({ chat });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  router.post('/:id/ask', async (request, response, next) => {
+    const { id } = request.params;
+    if (!matchIdPattern.test(id)) return sendError(response, 400, 'INVALID_MATCH_ID', 'matchId must be 1 to 64 letters, digits, underscores, or hyphens');
+    try {
+      const result = await askMatch({ matchId: id, question: request.body?.question });
+      return response.json({ answer: result.answer });
     } catch (error) {
       return next(error);
     }

@@ -1,5 +1,7 @@
 import cors from 'cors';
 import dotenv from 'dotenv';
+import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
 import express from 'express';
 import helmet from 'helmet';
 import { User } from './models/user.js';
@@ -14,7 +16,7 @@ import { moderateChat } from './services/moderation.js';
 
 export const app = express();
 
-dotenv.config();
+dotenv.config({ path: resolve(fileURLToPath(new URL('.', import.meta.url)), '../.env') });
 
 app.disable('x-powered-by');
 app.use(helmet());

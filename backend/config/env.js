@@ -1,6 +1,8 @@
 import dotenv from 'dotenv';
+import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
 
-dotenv.config();
+dotenv.config({ path: resolve(fileURLToPath(new URL('.', import.meta.url)), '../../.env') });
 
 export function validateEnv(env = process.env) {
   const required = ['JWT_SECRET', 'MONGODB_URI'];

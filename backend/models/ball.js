@@ -40,6 +40,7 @@ const ballSchema = new mongoose.Schema({
   extras: { type: extrasSchema, default: () => ({}) },
   isLegal: { type: Boolean, required: true },
   wicket: { type: String, default: null },
+  dismissedBatter: { type: String, default: null, trim: true },
   commentary: { type: String, required: true, trim: true, minlength: 1 },
   score: { type: scoreSchema, required: true },
 }, { timestamps: { createdAt: true, updatedAt: false } });

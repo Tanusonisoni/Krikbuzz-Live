@@ -10,6 +10,7 @@ export function classifyMatchQuestion(question, batterStats = []) {
   const text = question.toLowerCase();
   const batter = batterStats.find((item) => text.includes(item.name.toLowerCase()));
   if (/previous over|last over|over before this/.test(text)) return 'previousOver';
+  if (/partnership|stand between/.test(text)) return 'partnership';
   if (/six|sixes|maximum/.test(text) && batter) return 'batterSixes';
   if (/total sixes|number of sixes|how many sixes (?:have (?:been (?:hit|scored)|we (?:hit|scored))|were (?:hit|scored)|did (?:we|the team|the batters?) (?:hit|score))/.test(text)) return 'totalSixes';
   if (/runs?/.test(text) && batter && !/run rate|scoring rate/.test(text)) return 'batterRuns';
@@ -35,6 +36,9 @@ export function groundedAnswer(kind, facts) {
   if (kind === 'batterRuns') return `${facts.batter.name} has scored ${facts.batter.runs} batter runs in innings ${facts.innings}.`;
   if (kind === 'batterSixes') return `${facts.batter.name} has hit ${facts.batter.sixes} sixes in innings ${facts.innings}.`;
   if (kind === 'totalSixes') return `${facts.totalSixes} sixes have been hit in innings ${facts.innings}.`;
+  if (kind === 'partnership') return facts.partnership
+    ? `${facts.partnership.striker} and ${facts.partnership.nonStriker} have added ${facts.partnership.runs} runs from ${facts.partnership.balls} balls in this partnership.`
+    : 'No active partnership is available from the recorded match data.';
   if (kind === 'previousOver') {
     return facts.previousOver
       ? `Over ${facts.previousOver.over} added ${facts.previousOver.runs} runs in innings ${facts.innings}.`
@@ -101,6 +105,9 @@ export function createAskMatchService({
       runRate: runRate(match.runs, match.legalBalls).toFixed(2),
       topScorer: topScorer ? { name: topScorer._id, runs: topScorer.runs } : null,
       totalSixes: batterStats.reduce((total, item) => total + item.sixes, 0),
+      partnership: match.currentPartnership?.striker && match.currentPartnership?.nonStriker
+        ? match.currentPartnership
+        : null,
     };
     const kind = classifyMatchQuestion(question.trim(), batterStats.map((item) => ({ name: item._id, runs: item.runs, sixes: item.sixes })));
     if (!kind) return { answer: refusal };
@@ -119,7 +126,7 @@ export function createAskMatchService({
         : null;
     }
     const fallback = groundedAnswer(kind, facts);
-    if (['topScorer', 'batterRuns', 'batterSixes', 'totalSixes', 'previousOver', 'unknownBatter'].includes(kind)) return { answer: fallback };
+    if (['topScorer', 'batterRuns', 'batterSixes', 'totalSixes', 'previousOver', 'partnership', 'unknownBatter'].includes(kind)) return { answer: fallback };
 
     try {
       const answer = await answerGenerator(question.trim(), kind, facts);

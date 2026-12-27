@@ -33,6 +33,10 @@ export function createScorecardService({ MatchModel = Match, BallModel = Ball } 
           } },
           { $sort: { '_id.innings': 1, runs: -1, '_id.name': 1 } },
         ],
+        dismissals: [
+          { $match: { wicket: { $ne: null } } },
+          { $group: { _id: { innings: '$innings', name: { $ifNull: ['$dismissedBatter', '$batter'] } }, dismissal: { $first: '$wicket' } } },
+        ],
         bowlers: [
           { $match: { bowler: { $type: 'string' } } },
           { $group: {
@@ -60,6 +64,7 @@ export function createScorecardService({ MatchModel = Match, BallModel = Ball } 
       extras: { wides: 0, noBalls: 0, byes: 0, legByes: 0 },
       batters: [],
       bowlers: [],
+      partnerships: [],
     }]));
     for (const row of facts.innings ?? []) {
       const innings = row._id;
@@ -72,6 +77,7 @@ export function createScorecardService({ MatchModel = Match, BallModel = Ball } 
         extras: { wides: row.wides, noBalls: row.noBalls, byes: row.byes, legByes: row.legByes },
         batters: [],
         bowlers: [],
+        partnerships: [],
       });
     }
     if (!inningsByNumber.has(match.innings)) {
@@ -84,6 +90,7 @@ export function createScorecardService({ MatchModel = Match, BallModel = Ball } 
         extras: { wides: 0, noBalls: 0, byes: 0, legByes: 0 },
         batters: [],
         bowlers: [],
+        partnerships: [],
       });
     }
     for (const batter of facts.batters ?? []) {
@@ -95,7 +102,25 @@ export function createScorecardService({ MatchModel = Match, BallModel = Ball } 
         ballsFaced: batter.ballsFaced,
         fours: batter.fours,
         sixes: batter.sixes,
+        dismissal: null,
         strikeRate: batter.ballsFaced === 0 ? 0 : Math.round((batter.runs * 1000) / batter.ballsFaced) / 10,
+      });
+    }
+    for (const dismissed of facts.dismissals ?? []) {
+      const innings = inningsByNumber.get(dismissed._id.innings);
+      if (!innings) continue;
+      let batter = innings.batters.find((item) => item.name === dismissed._id.name);
+      if (!batter) {
+        batter = { name: dismissed._id.name, runs: 0, ballsFaced: 0, fours: 0, sixes: 0, strikeRate: 0, dismissal: null };
+        innings.batters.push(batter);
+      }
+      batter.dismissal = { type: dismissed.dismissal };
+    }
+    for (const partnership of match.partnerships ?? []) {
+      const innings = inningsByNumber.get(partnership.innings);
+      if (innings) innings.partnerships.push({
+        batter1: partnership.batter1, batter2: partnership.batter2,
+        runs: partnership.runs, balls: partnership.balls, wicket: partnership.wicket ?? null,
       });
     }
     for (const bowler of facts.bowlers ?? []) {

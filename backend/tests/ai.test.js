@@ -186,17 +186,29 @@ test('Ask the Match returns batter runs, sixes, and previous-over totals from pe
   assert.deepEqual(previousOverQuery, { matchId: 'demo', innings: 2, over: 2 });
 });
 
-test('Ask the Match refuses partnership questions because batter pairings are not persisted', async () => {
+test('Ask the Match reports unavailable partnership data without guessing', async () => {
   const service = createAskMatchService({
     MatchModel: { findOne: () => ({ lean: async () => ({ matchId: 'demo', innings: 1, runs: 0, wickets: 0, legalBalls: 0 }) }) },
     BallModel: { aggregate: async () => [] },
     answerGenerator: assert.fail,
   });
   const response = await service({ matchId: 'demo', question: 'What is the current partnership?' });
-  assert.match(response.answer, /previous over/);
-  assert.doesNotMatch(response.answer, /partnership is/);
+  assert.match(response.answer, /No active partnership is available/);
   const unknownBatter = await service({ matchId: 'demo', question: 'How many runs did an unknown batter score?' });
   assert.match(unknownBatter.answer, /I can answer questions/);
+});
+
+test('Ask the Match answers partnership runs and balls from persisted match state', async () => {
+  const service = createAskMatchService({
+    MatchModel: { findOne: () => ({ lean: async () => ({
+      matchId: 'demo', innings: 1, runs: 23, wickets: 0, legalBalls: 8,
+      currentPartnership: { striker: 'A', nonStriker: 'B', runs: 23, balls: 8 },
+    }) }) },
+    BallModel: { aggregate: async () => [] },
+    answerGenerator: assert.fail,
+  });
+  assert.equal((await service({ matchId: 'demo', question: 'What is the current partnership?' })).answer,
+    'A and B have added 23 runs from 8 balls in this partnership.');
 });
 
 test('Ask the Match route returns the { answer } contract and validates questions', async () => {

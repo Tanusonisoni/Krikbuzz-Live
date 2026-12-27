@@ -14,6 +14,7 @@ test('scorecard endpoint derives innings, extras, and batter figures from persis
         matchId: 'demo', teamA: 'Comets', teamB: 'Meteors', innings: 2,
         runs: 7, wickets: 1, legalBalls: 3, lastSeq: 12,
         inningsScores: [{ innings: 1, team: 'Comets', runs: 145, wickets: 8, legalBalls: 120 }],
+        partnerships: [{ innings: 1, batter1: 'A. Sharma', batter2: 'R. Patel', runs: 82, balls: 61, wicket: 'caught' }],
       }) }),
     },
     BallModel: {
@@ -28,6 +29,7 @@ test('scorecard endpoint derives innings, extras, and batter figures from persis
             { _id: { innings: 1, name: 'A. Sharma' }, runs: 82, ballsFaced: 61, fours: 8, sixes: 3 },
             { _id: { innings: 2, name: 'R. Patel' }, runs: 6, ballsFaced: 3, fours: 1, sixes: 0 },
           ],
+          dismissals: [{ _id: { innings: 1, name: 'A. Sharma' }, dismissal: 'caught' }],
           bowlers: [{ _id: { innings: 2, name: 'M. Khan' }, runs: 6, legalBalls: 3, wickets: 1, overs: [{ legalBalls: 3, runs: 6 }] }],
         }];
       },
@@ -46,11 +48,15 @@ test('scorecard endpoint derives innings, extras, and batter figures from persis
   assert.deepEqual(response.body.scorecards[0].extras, { wides: 3, noBalls: 1, byes: 2, legByes: 0 });
   assert.deepEqual(response.body.scorecards[0].batters[0], {
     name: 'A. Sharma', runs: 82, ballsFaced: 61, fours: 8, sixes: 3, strikeRate: 134.4,
+    dismissal: { type: 'caught' },
   });
   assert.equal(response.body.lastSeq, 12);
   assert.deepEqual(response.body.scorecards[1].bowlers[0], {
     name: 'M. Khan', overs: '0.3', maidens: 0, runs: 6, wickets: 1, economy: 12,
   });
+  assert.deepEqual(response.body.scorecards[0].partnerships, [
+    { batter1: 'A. Sharma', batter2: 'R. Patel', runs: 82, balls: 61, wicket: 'caught' },
+  ]);
 });
 
 test('scorecard endpoint returns 404 for an unknown match', async () => {

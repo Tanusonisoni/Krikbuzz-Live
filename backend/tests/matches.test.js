@@ -8,6 +8,7 @@ import { createMatchesRouter } from '../routes/matches.js';
 import { createDeliveryService, normalizeDelivery } from '../services/deliveries.js';
 import { ensureDemoMatch } from '../services/demoMatch.js';
 import {
+  advancePlayerState,
   applyDelivery,
   deliveryCoordinates,
   deliveryTotal,
@@ -153,6 +154,33 @@ test('scoring counts extras in total runs while wides and no-balls do not advanc
   assert.deepEqual(deliveryCoordinates(14), { over: 3, ball: 3 });
 });
 
+test('persistent player state rotates, preserves a bowler for the over, and replaces a dismissed batter', () => {
+  const base = {
+    battingOrder: ['A', 'B', 'C', 'D'], bowlingOrder: ['X', 'Y'],
+    striker: 'A', nonStriker: 'B', dismissedBatters: [], nextBatterIndex: 2,
+    activeBowler: 'X', bowlingIndex: 0,
+    currentPartnership: { striker: 'A', nonStriker: 'B', runs: 0, balls: 0 }, partnerships: [],
+  };
+  const oneRun = advancePlayerState(base, { batterRuns: 1, runs: 1, extras: {}, isLegal: true, wicket: null });
+  assert.deepEqual([oneRun.striker, oneRun.nonStriker, oneRun.activeBowler], ['B', 'A', 'X']);
+  const wide = advancePlayerState(base, { batterRuns: 0, runs: 1, extras: { wide: 1 }, isLegal: false, wicket: null });
+  assert.deepEqual([wide.striker, wide.nonStriker, wide.currentPartnership.balls], ['A', 'B', 0]);
+  const noBall = advancePlayerState(base, { batterRuns: 0, runs: 1, extras: { noBall: 1 }, isLegal: false, wicket: null });
+  assert.deepEqual([noBall.striker, noBall.nonStriker, noBall.currentPartnership.balls], ['A', 'B', 1]);
+  const byes = advancePlayerState(base, { batterRuns: 0, runs: 2, extras: { bye: 2 }, isLegal: true, wicket: null });
+  assert.deepEqual([byes.striker, byes.nonStriker, byes.currentPartnership.balls], ['A', 'B', 1]);
+  const legBye = advancePlayerState(base, { batterRuns: 0, runs: 1, extras: { legBye: 1 }, isLegal: true, wicket: null });
+  assert.deepEqual([legBye.striker, legBye.nonStriker], ['B', 'A']);
+  const boundary = advancePlayerState(base, { batterRuns: 4, runs: 4, extras: {}, isLegal: true, wicket: null });
+  assert.deepEqual([boundary.striker, boundary.nonStriker], ['A', 'B']);
+  const over = advancePlayerState(base, { batterRuns: 0, runs: 0, extras: {}, isLegal: true, wicket: null }, { overCompleted: true });
+  assert.deepEqual([over.striker, over.nonStriker, over.activeBowler], ['B', 'A', 'Y']);
+  const wicket = advancePlayerState(base, { batterRuns: 0, runs: 0, extras: {}, isLegal: true, wicket: 'bowled', dismissedBatter: 'A' });
+  assert.deepEqual([wicket.striker, wicket.nonStriker, wicket.dismissedBatters, wicket.partnerships[0].runs], ['C', 'B', ['A'], 0]);
+  const noReplacement = advancePlayerState({ ...base, dismissedBatters: ['C', 'D'] }, { batterRuns: 0, runs: 0, extras: {}, isLegal: true, wicket: 'bowled', dismissedBatter: 'A' });
+  assert.equal(noReplacement.striker, null);
+});
+
 test('run rate uses legal balls and a completed innings rolls over once without losing its score', () => {
   assert.equal(runRate(0, 0), 0);
   assert.equal(runRate(12, 6), 12);
@@ -191,6 +219,8 @@ test('delivery service allocates increasing sequence numbers and commits ball pl
   let match = {
     matchId: 'demo', teamA: 'A', teamB: 'B', status: 'live', innings: 1,
     runs: 4, wickets: 0, legalBalls: 5, currentOverRuns: 4, lastSeq: 7, oversLimit: 20,
+    battingOrder: ['A. Sharma', 'R. Patel', 'M. Khan'], bowlingOrder: ['Bowler A', 'Bowler B'],
+    striker: 'A. Sharma', nonStriker: 'R. Patel', activeBowler: 'Bowler A', bowlingIndex: 0,
   };
   const savedBalls = [];
   const MatchModel = {
@@ -220,7 +250,7 @@ test('delivery service allocates increasing sequence numbers and commits ball pl
     batter: 'A. Sharma', batterRuns: 0, extras: { wide: 1 }, wicket: null, commentary: 'A. Sharma bowls a wide.',
   });
   const second = await service('demo', {
-    batter: 'A. Sharma', batterRuns: 4, extras: {}, wicket: null, commentary: 'A. Sharma hits four.',
+    batter: 'R. Patel', batterRuns: 4, extras: {}, wicket: null, commentary: 'R. Patel hits four.',
   });
 
   assert.deepEqual([first.ball.seq, second.ball.seq], [8, 9]);
@@ -229,6 +259,14 @@ test('delivery service allocates increasing sequence numbers and commits ball pl
   assert.equal(second.score.legalBalls, 6);
   assert.equal(second.score.runs, 9);
   assert.deepEqual(savedBalls.map((ball) => ball.seq), [8, 9]);
+  assert.deepEqual(savedBalls.map((ball) => [ball.batter, ball.bowler]), [['A. Sharma', 'Bowler A'], ['A. Sharma', 'Bowler A']]);
+  assert.deepEqual([match.striker, match.nonStriker, match.activeBowler], ['R. Patel', 'A. Sharma', 'Bowler B']);
+  await service('demo', { batter: 'A. Sharma', batterRuns: 0, extras: {}, wicket: 'bowled', commentary: 'Wicket.' });
+  assert.equal(savedBalls[2].batter, 'R. Patel');
+  assert.equal(savedBalls[2].dismissedBatter, 'R. Patel');
+  assert.deepEqual([match.striker, match.nonStriker, match.dismissedBatters], ['M. Khan', 'A. Sharma', ['R. Patel']]);
+  await service('demo', { batter: 'R. Patel', batterRuns: 1, extras: {}, wicket: null, commentary: 'One run.' });
+  assert.equal(savedBalls[3].batter, 'M. Khan');
 });
 
 test('delivery normalization accepts legal extra and dismissal combinations', () => {
@@ -366,6 +404,14 @@ test('simulator stops after the match is complete and demo startup does not revi
   }, { intervalMs: 1 });
   await stop();
   assert.equal(attempts, 1);
+
+  let rosterFailures = 0;
+  const rosterStop = startSimulator(async () => {
+    rosterFailures += 1;
+    throw Object.assign(new Error('No configured batter is available'), { code: 'BATTING_ROSTER_EXHAUSTED' });
+  }, { intervalMs: 1 });
+  await rosterStop();
+  assert.equal(rosterFailures, 1);
 
   let update;
   await ensureDemoMatch({ findOneAndUpdate: async (...args) => { update = args; return { status: 'complete' }; } });

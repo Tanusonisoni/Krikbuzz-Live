@@ -27,6 +27,52 @@ export function isLegalDelivery(extras = {}) {
   return (extras.wide ?? 0) === 0 && (extras.noBall ?? 0) === 0;
 }
 
+export function advancePlayerState(match, delivery, { overCompleted = false } = {}) {
+  const order = Array.isArray(match.battingOrder) ? match.battingOrder.filter(Boolean) : [];
+  const bowlers = Array.isArray(match.bowlingOrder) ? match.bowlingOrder.filter(Boolean) : [];
+  const dismissedBatters = [...(match.dismissedBatters ?? [])];
+  let striker = match.striker ?? order[match.nextBatterIndex ?? 0] ?? (dismissedBatters.includes(delivery.batter) ? null : delivery.batter) ?? null;
+  if (dismissedBatters.includes(striker)) striker = order.find((name) => !dismissedBatters.includes(name)) ?? null;
+  let nonStriker = match.nonStriker ?? order.find((name) => name !== striker && !dismissedBatters.includes(name)) ?? null;
+  let nextBatterIndex = match.nextBatterIndex ?? 0;
+  const physicalRuns = delivery.batterRuns + (delivery.extras?.bye ?? 0) + (delivery.extras?.legBye ?? 0)
+    + Math.max(0, (delivery.extras?.wide ?? 0) - ((delivery.extras?.wide ?? 0) > 0 ? 1 : 0))
+    + Math.max(0, (delivery.extras?.noBall ?? 0) - ((delivery.extras?.noBall ?? 0) > 0 ? 1 : 0));
+  if (physicalRuns % 2 === 1) [striker, nonStriker] = [nonStriker, striker];
+  if (overCompleted) [striker, nonStriker] = [nonStriker, striker];
+
+  const dismissedBatter = delivery.wicket ? (delivery.dismissedBatter ?? striker) : null;
+  if (dismissedBatter) {
+    if (dismissedBatter !== striker && dismissedBatter !== nonStriker) throw new TypeError('Dismissed batter must be in the active batting pair');
+    if (delivery.wicket !== 'run out' && dismissedBatter !== striker) throw new TypeError('Only a run out can dismiss the non-striker');
+    dismissedBatters.push(dismissedBatter);
+    const replacement = order.slice(nextBatterIndex).find((name) => !dismissedBatters.includes(name) && name !== striker && name !== nonStriker) ?? null;
+    nextBatterIndex = replacement ? order.indexOf(replacement) + 1 : order.length;
+    if (striker === dismissedBatter) striker = replacement;
+    else nonStriker = replacement;
+  }
+
+  let activeBowler = match.activeBowler ?? bowlers[match.bowlingIndex ?? 0] ?? delivery.bowler ?? null;
+  let bowlingIndex = match.bowlingIndex ?? 0;
+  if (overCompleted && bowlers.length > 1) {
+    bowlingIndex = (bowlingIndex + 1) % bowlers.length;
+    if (bowlers[bowlingIndex] === activeBowler) bowlingIndex = (bowlingIndex + 1) % bowlers.length;
+    activeBowler = bowlers[bowlingIndex];
+  }
+  const pair = match.currentPartnership ?? { striker: match.striker, nonStriker: match.nonStriker, runs: 0, balls: 0 };
+  const partnerships = [...(match.partnerships ?? [])];
+  const currentPartnership = delivery.wicket
+    ? { striker, nonStriker, runs: 0, balls: 0 }
+    : { striker, nonStriker, runs: (pair.runs ?? 0) + delivery.runs, balls: (pair.balls ?? 0) + (delivery.extras?.wide ? 0 : 1) };
+  if (delivery.wicket && pair.striker && pair.nonStriker) partnerships.push({
+    innings: match.innings ?? 1, batter1: pair.striker, batter2: pair.nonStriker,
+    runs: (pair.runs ?? 0) + delivery.runs,
+    balls: (pair.balls ?? 0) + (delivery.extras?.wide ? 0 : 1),
+    wicket: delivery.wicket,
+  });
+  return { striker, nonStriker, dismissedBatters, nextBatterIndex, activeBowler, bowlingIndex, currentPartnership, partnerships };
+}
+
 export function applyDelivery(match, delivery) {
   if (!Number.isSafeInteger(delivery.runs) || delivery.runs < 0) throw new TypeError('Delivery runs must be a non-negative integer');
   if (typeof delivery.isLegal !== 'boolean') throw new TypeError('Delivery legality must be specified');
@@ -111,6 +157,10 @@ export function scoreSnapshot(match) {
     legalBalls: match.legalBalls,
     overs: `${Math.floor(match.legalBalls / 6)}.${match.legalBalls % 6}`,
     runRate: runRate(match.runs, match.legalBalls),
+    striker: match.striker ?? null,
+    nonStriker: match.nonStriker ?? null,
+    bowler: match.activeBowler ?? null,
+    currentPartnership: match.currentPartnership ?? null,
     lastSeq: match.lastSeq,
   };
 }

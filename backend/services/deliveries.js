@@ -14,6 +14,7 @@ import {
   deliveryTotal,
   isLegalDelivery,
   scoreSnapshot,
+  advancePlayerState,
 } from './scoring.js';
 
 const extrasKeys = ['wide', 'noBall', 'bye', 'legBye'];
@@ -41,7 +42,13 @@ export function normalizeDelivery(input) {
   if (input.wicket !== null && input.wicket !== undefined && (typeof input.wicket !== 'string' || input.wicket.trim().length < 1 || input.wicket.trim().length > 40)) {
     throw new AppError(422, 'INVALID_DELIVERY', 'Wicket must be null or a wicket description of at most 40 characters');
   }
+  if (input.dismissedBatter !== undefined && (typeof input.dismissedBatter !== 'string' || input.dismissedBatter.trim().length < 1 || input.dismissedBatter.trim().length > 80)) {
+    throw new AppError(422, 'INVALID_DELIVERY', 'Dismissed batter must be a name of 1 to 80 characters');
+  }
   const wicket = input.wicket?.trim().toLowerCase() || null;
+  const dismissedBatter = typeof input.dismissedBatter === 'string' && input.dismissedBatter.trim()
+    ? input.dismissedBatter.trim()
+    : undefined;
   const hasWide = extras.wide > 0;
   const hasNoBall = extras.noBall > 0;
   if (hasWide && (input.batterRuns !== 0 || hasNoBall || extras.bye > 0 || extras.legBye > 0)) {
@@ -74,6 +81,7 @@ export function normalizeDelivery(input) {
     extras,
     isLegal: isLegalDelivery(extras),
     wicket,
+    ...(wicket && dismissedBatter ? { dismissedBatter } : {}),
     commentary: input.commentary.trim(),
   };
 }
@@ -102,6 +110,12 @@ export function createDeliveryService({
         const match = await MatchModel.findOne({ matchId }).session(session).lean();
         if (!match) throw new AppError(404, 'MATCH_NOT_FOUND', 'Match not found');
         if (match.status !== 'live') throw new AppError(409, 'MATCH_NOT_LIVE', 'Match is not live');
+        const roster = match.inningsRosters?.find((item) => item.innings === match.innings) ?? match;
+        const stateMatch = { ...match, battingOrder: roster.battingOrder, bowlingOrder: roster.bowlingOrder };
+        const availableBatters = (roster.battingOrder ?? []).filter((name) => !(match.dismissedBatters ?? []).includes(name));
+        if (!match.striker && (match.dismissedBatters?.length ?? 0) > 0 && availableBatters.length === 0) {
+          throw new AppError(409, 'BATTING_ROSTER_EXHAUSTED', 'No configured batter is available to enter');
+        }
 
         const { over, ball } = deliveryCoordinates(match.legalBalls);
         let savedOverRuns = match.currentOverRuns;
@@ -109,10 +123,25 @@ export function createDeliveryService({
           const priorBalls = await BallModel.find({ matchId, innings: match.innings, over }).session(session).lean();
           savedOverRuns = priorBalls.reduce((total, priorBall) => total + priorBall.runs, 0);
         }
-        const overRuns = savedOverRuns + delivery.runs;
-        const next = applyDelivery(match, delivery);
+        const resolvedDelivery = {
+          ...delivery,
+          batter: match.striker ?? availableBatters[0] ?? delivery.batter,
+          bowler: match.activeBowler ?? roster.bowlingOrder?.[match.bowlingIndex ?? 0] ?? delivery.bowler ?? null,
+        };
+        if (resolvedDelivery.wicket) resolvedDelivery.dismissedBatter = delivery.dismissedBatter ?? resolvedDelivery.batter;
+        const overRuns = savedOverRuns + resolvedDelivery.runs;
+        const next = applyDelivery(match, resolvedDelivery);
         const inningsEnded = next.completedInnings !== null;
-        const overCompleted = inningsEnded || (delivery.isLegal && (match.legalBalls + 1) % 6 === 0);
+        const overCompleted = inningsEnded || (resolvedDelivery.isLegal && (match.legalBalls + 1) % 6 === 0);
+        let playerState = advancePlayerState(stateMatch, resolvedDelivery, { overCompleted });
+        if (next.innings !== match.innings) {
+          playerState = {
+            striker: null, nonStriker: null, dismissedBatters: [], nextBatterIndex: 0,
+            activeBowler: null, bowlingIndex: 0,
+            currentPartnership: { striker: null, nonStriker: null, runs: 0, balls: 0 },
+            partnerships: playerState.partnerships,
+          };
+        }
         const updated = await MatchModel.findOneAndUpdate(
           { matchId, status: 'live', lastSeq: match.lastSeq },
           {
@@ -131,6 +160,7 @@ export function createDeliveryService({
               currentOverRuns: overCompleted ? 0 : overRuns,
               inningsScores: next.inningsScores ?? match.inningsScores ?? [],
               result: next.result ?? match.result ?? null,
+              ...playerState,
               lockedInnings: match.innings,
               lockedOver: over,
             },
@@ -146,7 +176,7 @@ export function createDeliveryService({
           innings: match.innings,
           over,
           ball,
-          ...delivery,
+          ...resolvedDelivery,
           score,
         };
         const [savedBall] = await BallModel.create([ballDocument], { session });

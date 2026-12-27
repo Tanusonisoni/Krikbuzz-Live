@@ -19,6 +19,25 @@ npm run dev --prefix backend
 npm run dev --prefix frontend
 ```
 
+The backend reads the project-root `.env` even when launched with
+`npm run dev --prefix backend`. MongoDB must be a replica set because delivery
+scoring uses transactions. For local development, a single-node replica set is
+enough; otherwise use an Atlas replica-set URI. Redis is optional for one local
+backend process.
+
+If using local MongoDB, start a one-node replica set once (the data directory
+is ignored by Git), then initialize it once:
+
+```sh
+mkdir -p .local-mongo
+mongod --dbpath .local-mongo --bind_ip 127.0.0.1 --port 27018 --replSet rs0 --fork --logpath /tmp/krikbuzz-mongo.log
+mongosh 'mongodb://127.0.0.1:27018/admin?directConnection=true' --eval "rs.initiate({_id:'rs0',members:[{_id:0,host:'127.0.0.1:27018'}]})"
+```
+
+Set `MONGODB_URI=mongodb://127.0.0.1:27018/krikbuzz_live?replicaSet=rs0` in
+the project-root `.env` for this local setup. The backend’s startup error names
+the required variables if `.env` is missing or incomplete.
+
 The frontend runs at `http://localhost:5173`; the API defaults to
 `http://localhost:3000`. Set `VITE_API_URL` to the API origin before a
 production frontend build. The Vite build fails if this value is missing, so a

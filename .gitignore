@@ -6,5 +6,6 @@ coverage/
 !.env.example
 .venv/
 __pycache__/
+.local-mongo/
 loadtest/results*.csv
 npm-debug.log*

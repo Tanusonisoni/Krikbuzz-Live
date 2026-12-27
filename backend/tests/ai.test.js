@@ -119,7 +119,7 @@ test('Ask the Match builds facts from match and ball data, grounds numeric answe
   const response = await service({ matchId: 'demo', question: 'What is the score?' });
   assert.equal(response.answer, 'The score is 27 for 1 after 2.2 overs, run rate 11.57.');
   const unsupported = await service({ matchId: 'demo', question: 'Who will win?' });
-  assert.match(unsupported.answer, /current score, wickets, overs, run rate, and top scorer/);
+  assert.match(unsupported.answer, /current score, wickets, overs, run rate, top scorer, batter runs and sixes, and the previous over/);
   assert.equal(generated, 1);
 });
 
@@ -153,6 +153,46 @@ test('Ask the Match answers top scorer from persisted batter totals and refuses 
     onFallback: () => {},
   });
   assert.equal((await empty({ matchId: 'demo', question: 'Who is the top scorer?' })).answer, 'No batter has a recorded scoring contribution in this innings yet.');
+});
+
+test('Ask the Match returns batter runs, sixes, and previous-over totals from persisted deliveries', async () => {
+  let previousOverQuery;
+  const service = createAskMatchService({
+    MatchModel: { findOne: () => ({ lean: async () => ({ matchId: 'demo', innings: 2, runs: 27, wickets: 1, legalBalls: 14 }) }) },
+    BallModel: {
+      aggregate: async (pipeline) => {
+        if (pipeline[0].$match.over !== undefined) {
+          previousOverQuery = pipeline[0].$match;
+          return [{ runs: 12 }];
+        }
+        return [
+          { _id: 'A. Sharma', runs: 18, sixes: 2 },
+          { _id: 'R. Patel', runs: 9, sixes: 0 },
+        ];
+      },
+    },
+    answerGenerator: assert.fail,
+  });
+  assert.equal((await service({ matchId: 'demo', question: 'How many runs did A. Sharma score?' })).answer,
+    'A. Sharma has scored 18 batter runs in innings 2.');
+  assert.equal((await service({ matchId: 'demo', question: 'How many sixes has A. Sharma hit?' })).answer,
+    'A. Sharma has hit 2 sixes in innings 2.');
+  assert.equal((await service({ matchId: 'demo', question: 'How many runs were scored in the previous over?' })).answer,
+    'Over 2 added 12 runs in innings 2.');
+  assert.deepEqual(previousOverQuery, { matchId: 'demo', innings: 2, over: 2 });
+});
+
+test('Ask the Match refuses partnership questions because batter pairings are not persisted', async () => {
+  const service = createAskMatchService({
+    MatchModel: { findOne: () => ({ lean: async () => ({ matchId: 'demo', innings: 1, runs: 0, wickets: 0, legalBalls: 0 }) }) },
+    BallModel: { aggregate: async () => [] },
+    answerGenerator: assert.fail,
+  });
+  const response = await service({ matchId: 'demo', question: 'What is the current partnership?' });
+  assert.match(response.answer, /previous over/);
+  assert.doesNotMatch(response.answer, /partnership is/);
+  const unknownBatter = await service({ matchId: 'demo', question: 'How many runs did an unknown batter score?' });
+  assert.match(unknownBatter.answer, /I can answer questions/);
 });
 
 test('Ask the Match route returns the { answer } contract and validates questions', async () => {

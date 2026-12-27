@@ -70,6 +70,10 @@ export function attachMatchWebSocketServer(server, {
     let cursor = since ?? 0;
     let pending = [];
     let deliveryQueue = Promise.resolve();
+    const deliverEvent = async (event) => {
+      if (event.type === 'ball') return sendOrdered(event);
+      send(client, event);
+    };
     const unsubscribe = eventBus.subscribe(matchId, (event) => {
       if (phase === 'replay') {
         pending.push(event);
@@ -77,7 +81,7 @@ export function attachMatchWebSocketServer(server, {
       }
       else {
         deliveryQueue = deliveryQueue
-          .then(() => sendOrdered(event))
+          .then(() => deliverEvent(event))
           .catch((error) => fail(error));
       }
     });
@@ -151,8 +155,10 @@ export function attachMatchWebSocketServer(server, {
       while (pending.length > 0) {
         const batch = pending;
         pending = [];
-        batch.sort((left, right) => left.seq - right.seq);
-        for (const event of batch) await sendOrdered(event);
+        const balls = batch.filter((event) => event.type === 'ball').sort((left, right) => left.seq - right.seq);
+        const otherEvents = batch.filter((event) => event.type !== 'ball');
+        for (const event of balls) await sendOrdered(event);
+        for (const event of otherEvents) await deliverEvent(event);
       }
       phase = 'live';
     };

@@ -1,10 +1,22 @@
 import { Router } from 'express';
 import { requireRole } from '../middleware/authenticate.js';
 import { sendError } from '../services/errors.js';
+import { Prediction } from '../models/prediction.js';
+import { User } from '../models/user.js';
+import { buildLeaderboard, placePrediction as savePrediction } from '../services/predictions.js';
 
 const matchIdPattern = /^[a-zA-Z0-9_-]{1,64}$/;
 
-export function createMatchesRouter({ MatchModel, BallModel, authenticate, simulateDelivery }) {
+export function createMatchesRouter({
+  MatchModel,
+  BallModel,
+  PredictionModel = Prediction,
+  UserModel = User,
+  authenticate,
+  simulateDelivery,
+  placePrediction = savePrediction,
+  leaderboardBuilder = buildLeaderboard,
+}) {
   const router = Router();
 
   router.get('/', async (_request, response, next) => {
@@ -45,6 +57,39 @@ export function createMatchesRouter({ MatchModel, BallModel, authenticate, simul
     try {
       const result = await simulateDelivery(id);
       return response.status(201).json(result);
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  router.post('/:id/predictions', authenticate, requireRole('fan'), async (request, response, next) => {
+    const { id } = request.params;
+    if (!matchIdPattern.test(id)) return sendError(response, 400, 'INVALID_MATCH_ID', 'matchId must be 1 to 64 letters, digits, underscores, or hyphens');
+    if (!request.body || typeof request.body !== 'object' || Array.isArray(request.body)) {
+      return sendError(response, 422, 'INVALID_PREDICTION', 'Prediction data is required');
+    }
+    try {
+      const prediction = await placePrediction({
+        userId: request.user.id,
+        matchId: id,
+        innings: request.body.innings,
+        over: request.body.over,
+        bucket: request.body.bucket,
+      });
+      return response.status(201).json(prediction);
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  router.get('/:id/leaderboard', async (request, response, next) => {
+    const { id } = request.params;
+    if (!matchIdPattern.test(id)) return sendError(response, 400, 'INVALID_MATCH_ID', 'matchId must be 1 to 64 letters, digits, underscores, or hyphens');
+    try {
+      const match = await MatchModel.findOne({ matchId: id }).lean();
+      if (!match) return sendError(response, 404, 'MATCH_NOT_FOUND', 'Match not found');
+      const leaderboard = await leaderboardBuilder({ PredictionModel, UserModel, matchId: id });
+      return response.json({ leaderboard });
     } catch (error) {
       return next(error);
     }

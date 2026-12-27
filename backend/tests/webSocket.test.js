@@ -15,7 +15,7 @@ function score(seq) {
 
 function ball(seq) {
   return {
-    matchId: 'demo', seq, innings: 1, over: Math.floor((seq - 1) / 6) + 1,
+    type: 'ball', matchId: 'demo', seq, innings: 1, over: Math.floor((seq - 1) / 6) + 1,
     ball: ((seq - 1) % 6) + 1, runs: seq % 7, wicket: null,
     commentary: `Delivery ${seq}`, score: score(seq),
   };
@@ -123,10 +123,11 @@ test('connection without since sends current state, then only buffered and futur
     await new Promise((resolve, reject) => { socket.once('open', resolve); socket.once('error', reject); });
     await matchStarted;
     context.eventBus.publish('demo', ball(4));
+    context.eventBus.publish('demo', { type: 'leaderboard', leaderboard: [{ rank: 1, name: 'Fan', points: 10 }] });
     releaseMatch({ matchId: 'demo', teamA: 'A', teamB: 'B', status: 'live', innings: 1, runs: 3, wickets: 0, legalBalls: 3, lastSeq: 3 });
-    await received.until(2);
-    assert.deepEqual(received.messages.map((message) => message.type), ['state', 'ball']);
-    assert.deepEqual(received.messages.map((message) => message.score.lastSeq), [3, 4]);
+    await received.until(3);
+    assert.deepEqual(received.messages.map((message) => message.type), ['state', 'ball', 'leaderboard']);
+    assert.deepEqual(received.messages.slice(0, 2).map((message) => message.score.lastSeq), [3, 4]);
   } finally {
     await cleanup(context);
   }

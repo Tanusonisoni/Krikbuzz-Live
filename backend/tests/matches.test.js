@@ -26,6 +26,10 @@ const ballDocs = [
   { matchId: 'demo', seq: 3, runs: 6 },
   { matchId: 'demo', seq: 4, runs: 7 },
 ];
+const noPredictions = {
+  find: () => ({ session: () => ({ lean: async () => [] }) }),
+  aggregate: async () => [],
+};
 
 function query(value) {
   return { sort() { return this; }, lean: async () => value };
@@ -77,7 +81,8 @@ test('demo match seeding is an idempotent upsert with the required identifier an
   let observed;
   const expected = {
     matchId: 'demo', teamA: 'Chennai Comets', teamB: 'Mumbai Meteors', status: 'live',
-    innings: 1, runs: 0, wickets: 0, legalBalls: 0, lastSeq: 0, oversLimit: 20,
+    innings: 1, runs: 0, wickets: 0, legalBalls: 0, currentOverRuns: 0,
+    lastSeq: 0, lockedInnings: null, lockedOver: null, predictionRevision: 0, oversLimit: 20,
   };
   await ensureDemoMatch({ findOneAndUpdate: async (...args) => { observed = args; return expected; } });
   assert.equal(observed[0].matchId, 'demo');
@@ -111,7 +116,7 @@ test('run rate uses legal balls and innings roll over at ten wickets or the over
 test('delivery service allocates increasing sequence numbers and commits ball plus score in one transaction', async () => {
   let match = {
     matchId: 'demo', teamA: 'A', teamB: 'B', status: 'live', innings: 1,
-    runs: 4, wickets: 0, legalBalls: 5, lastSeq: 7, oversLimit: 20,
+    runs: 4, wickets: 0, legalBalls: 5, currentOverRuns: 4, lastSeq: 7, oversLimit: 20,
   };
   const savedBalls = [];
   const MatchModel = {
@@ -132,6 +137,8 @@ test('delivery service allocates increasing sequence numbers and commits ball pl
   const service = createDeliveryService({
     MatchModel,
     BallModel,
+    PredictionModel: noPredictions,
+    leaderboardBuilder: async () => [],
     startSession: async () => ({ withTransaction: async (work) => work(), endSession: async () => {} }),
   });
   const first = await service('demo', {
@@ -152,7 +159,7 @@ test('delivery service allocates increasing sequence numbers and commits ball pl
 test('delivery service rolls to the next innings but preserves the sequence counter', async () => {
   let match = {
     matchId: 'demo', teamA: 'A', teamB: 'B', status: 'live', innings: 3,
-    runs: 96, wickets: 9, legalBalls: 25, lastSeq: 400, oversLimit: 20,
+    runs: 96, wickets: 9, legalBalls: 25, currentOverRuns: 0, lastSeq: 400, oversLimit: 20,
   };
   let savedBall;
   const service = createDeliveryService({
@@ -164,6 +171,8 @@ test('delivery service rolls to the next innings but preserves the sequence coun
       },
     },
     BallModel: { async create([ball]) { savedBall = ball; return [ball]; } },
+    PredictionModel: noPredictions,
+    leaderboardBuilder: async () => [],
     startSession: async () => ({ withTransaction: async (work) => work(), endSession: async () => {} }),
   });
   const result = await service('demo', {

@@ -1,8 +1,11 @@
 import mongoose from 'mongoose';
 import { Ball } from '../models/ball.js';
 import { Match } from '../models/match.js';
+import { Prediction } from '../models/prediction.js';
+import { User } from '../models/user.js';
 import { AppError } from './errors.js';
 import { matchEvents } from './matchEvents.js';
+import { buildLeaderboard, scoreCompletedOver } from './predictions.js';
 import {
   applyDelivery,
   deliveryCoordinates,
@@ -47,7 +50,10 @@ export function normalizeDelivery(input) {
 export function createDeliveryService({
   MatchModel = Match,
   BallModel = Ball,
+  PredictionModel = Prediction,
+  UserModel = User,
   eventBus = matchEvents,
+  leaderboardBuilder = buildLeaderboard,
   startSession = () => mongoose.startSession(),
 } = {}) {
   return async function recordDelivery(matchId, input) {
@@ -65,12 +71,28 @@ export function createDeliveryService({
         if (match.status !== 'live') throw new AppError(409, 'MATCH_NOT_LIVE', 'Match is not live');
 
         const { over, ball } = deliveryCoordinates(match.legalBalls);
+        let savedOverRuns = match.currentOverRuns;
+        if (!Number.isSafeInteger(savedOverRuns) || savedOverRuns < 0) {
+          const priorBalls = await BallModel.find({ matchId, innings: match.innings, over }).session(session).lean();
+          savedOverRuns = priorBalls.reduce((total, priorBall) => total + priorBall.runs, 0);
+        }
+        const overRuns = savedOverRuns + delivery.runs;
         const next = applyDelivery(match, delivery);
+        const inningsEnded = next.innings !== match.innings;
+        const overCompleted = inningsEnded || (delivery.isLegal && (match.legalBalls + 1) % 6 === 0);
         const updated = await MatchModel.findOneAndUpdate(
           { matchId, lastSeq: match.lastSeq },
           {
             $inc: { lastSeq: 1 },
-            $set: { innings: next.innings, runs: next.runs, wickets: next.wickets, legalBalls: next.legalBalls },
+            $set: {
+              innings: next.innings,
+              runs: next.runs,
+              wickets: next.wickets,
+              legalBalls: next.legalBalls,
+              currentOverRuns: overCompleted ? 0 : overRuns,
+              lockedInnings: match.innings,
+              lockedOver: over,
+            },
           },
           { new: true, session, runValidators: true },
         );
@@ -87,9 +109,29 @@ export function createDeliveryService({
           score,
         };
         const [savedBall] = await BallModel.create([ballDocument], { session });
-        recorded = { ball: savedBall.toObject ? savedBall.toObject() : savedBall, score };
+        let completedOver;
+        if (overCompleted) {
+          const scoredPredictions = await scoreCompletedOver({
+            PredictionModel,
+            matchId,
+            innings: match.innings,
+            over,
+            runs: overRuns,
+            session,
+          });
+          completedOver = { innings: match.innings, over, runs: overRuns, scoredPredictions };
+        }
+        recorded = { ball: savedBall.toObject ? savedBall.toObject() : savedBall, score, completedOver };
       });
       eventBus.publish(matchId, { type: 'ball', ...recorded.ball, score: recorded.score });
+      if (recorded.completedOver) {
+        try {
+          const leaderboard = await leaderboardBuilder({ PredictionModel, UserModel, matchId });
+          eventBus.publish(matchId, { type: 'leaderboard', leaderboard });
+        } catch (error) {
+          console.error('Leaderboard update could not be broadcast:', error);
+        }
+      }
       return recorded;
     } catch (error) {
       if (error?.code === 11000) throw new AppError(409, 'SEQUENCE_CONFLICT', 'A delivery already uses this sequence number');

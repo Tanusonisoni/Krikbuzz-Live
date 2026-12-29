@@ -189,6 +189,8 @@ test('persistent player state rotates, preserves a bowler for the over, and repl
   assert.deepEqual([over.striker, over.nonStriker, over.activeBowler], ['B', 'A', 'Y']);
   const wicket = advancePlayerState(base, { batterRuns: 0, runs: 0, extras: {}, isLegal: true, wicket: 'bowled', dismissedBatter: 'A' });
   assert.deepEqual([wicket.striker, wicket.nonStriker, wicket.dismissedBatters, wicket.partnerships[0].runs], ['C', 'B', ['A'], 0]);
+  const lastBall = advancePlayerState(base, { batterRuns: 0, runs: 0, extras: {}, isLegal: true, wicket: 'bowled', dismissedBatter: 'A' }, { overCompleted: true });
+  assert.deepEqual([lastBall.striker, lastBall.nonStriker, lastBall.dismissedBatters], ['B', 'C', ['A']]);
   const noReplacement = advancePlayerState({ ...base, dismissedBatters: ['C', 'D'] }, { batterRuns: 0, runs: 0, extras: {}, isLegal: true, wicket: 'bowled', dismissedBatter: 'A' });
   assert.equal(noReplacement.striker, null);
 });

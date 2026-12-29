@@ -55,7 +55,6 @@ export function advancePlayerState(match, delivery, { overCompleted = false, nex
     + Math.max(0, (delivery.extras?.wide ?? 0) - ((delivery.extras?.wide ?? 0) > 0 ? 1 : 0))
     + Math.max(0, (delivery.extras?.noBall ?? 0) - ((delivery.extras?.noBall ?? 0) > 0 ? 1 : 0));
   if (physicalRuns % 2 === 1) [striker, nonStriker] = [nonStriker, striker];
-  if (overCompleted) [striker, nonStriker] = [nonStriker, striker];
 
   const dismissedBatter = delivery.wicket ? (delivery.dismissedBatter ?? striker) : null;
   if (dismissedBatter) {
@@ -67,6 +66,9 @@ export function advancePlayerState(match, delivery, { overCompleted = false, nex
     if (striker === dismissedBatter) striker = replacement;
     else nonStriker = replacement;
   }
+
+  // Resolve a last-ball wicket before changing ends for the next over.
+  if (overCompleted) [striker, nonStriker] = [nonStriker, striker];
 
   let activeBowler = match.activeBowler ?? bowlers[match.bowlingIndex ?? 0] ?? delivery.bowler ?? null;
   let bowlingIndex = match.bowlingIndex ?? 0;

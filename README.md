@@ -43,8 +43,10 @@ The frontend runs at `http://localhost:5173`; the API defaults to
 production frontend build. The Vite build fails if this value is missing, so a
 deployed client cannot silently point back to localhost. `GEMINI_API_KEY` and
 `GEMINI_MODEL` enable Gemini features; without them, delivery commentary stays
-on the persisted template. Chat moderation fails closed if its Gemini provider
-is unavailable, so messages are not saved or broadcast. The
+on the persisted template. By default, chat returns 503 if Gemini is unavailable.
+Set `CHAT_MODERATION_FALLBACK=local` to run a limited English and Hindi
+keyword filter during outages or missing configuration. It can miss contextual
+abuse and can flag harmless text. Gemini rejections still block the message. The
 backend requires `MONGODB_URI` and `JWT_SECRET`; production also requires
 `CLIENT_URL` and `REDIS_URL`.
 

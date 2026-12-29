@@ -71,7 +71,7 @@ test('moderation uses Gemini JSON output and treats submitted text as data', asy
 test('Gemini failures fail closed and return a moderation-unavailable error', async () => {
   const fallbackReasons = [];
   const options = {
-    apiKey: 'test-only-key', model: 'configured-model',
+    localFallback: false, apiKey: 'test-only-key', model: 'configured-model',
     fetchImpl: async () => { throw new Error('network unavailable'); },
     onFallback: (reason) => fallbackReasons.push(reason),
   };
@@ -82,7 +82,7 @@ test('Gemini failures fail closed and return a moderation-unavailable error', as
 test('Gemini moderation timeout fails closed', async () => {
   const reasons = [];
   await assert.rejects(moderateChat('harmless message', {
-    apiKey: 'test-only-key', model: 'configured-model', timeoutMs: 5,
+    localFallback: false, apiKey: 'test-only-key', model: 'configured-model', timeoutMs: 5,
     fetchImpl: async (_url, options) => new Promise((_resolve, reject) => {
       options.signal.addEventListener('abort', () => reject(Object.assign(new Error('timeout'), { name: 'AbortError' })));
     }),
@@ -93,7 +93,7 @@ test('Gemini moderation timeout fails closed', async () => {
 
 test('missing moderation credentials fail closed', async () => {
   await assert.rejects(moderateChat('message', {
-    apiKey: '', model: '', onFallback() {},
+    localFallback: false, apiKey: '', model: '', onFallback() {},
   }), (error) => error.status === 503 && error.code === 'CHAT_MODERATION_UNAVAILABLE');
 });
 
@@ -225,4 +225,35 @@ test('chat history returns the latest bounded messages in chronological order', 
   ]);
   assert.equal(requestedLimit, 2);
   assert.equal((await request(app).get('/api/matches/demo/chat?limit=101')).status, 400);
+});
+
+test('opt-in fallback filters messages before persistence and publishing', async () => {
+  const saved = [], posted = [];
+  const send = createChatService({
+    MatchModel: { findOne: () => ({ lean: async () => ({ matchId: 'demo' }) }) },
+    ChatModel: { async create(chat) { saved.push(chat.text); return { ...chat, _id: 'id' }; } },
+    rateLimiter: { async consume() {} },
+    moderator: text => moderateChat(text, { apiKey: '', localFallback: true, onFallback() {} }),
+    eventBus: { publish: (_, event) => posted.push(event.chat.text) },
+  });
+  const fan = { userId: 'fan', name: 'Test Fan', matchId: 'demo' };
+  await send({ ...fan, text: 'Great shot! 🏏' });
+  for (const text of ['I will kill you', 'tu chutiya hai', 'you are an idiot', 'f\u200buck']) {
+    await assert.rejects(send({ ...fan, text }), error => error.code === 'CHAT_MODERATION_REJECTED');
+  }
+  assert.deepEqual(saved, ['Great shot! 🏏']);
+  assert.deepEqual(posted, saved);
+});
+
+test('local fallback handles outages without overriding a Gemini rejection', async () => {
+  const options = { apiKey: 'test', model: 'model', localFallback: true, onFallback() {} };
+  for (const fetchImpl of [async () => ({ ok: false, status: 429 }), async () => { throw new Error('offline'); },
+    async () => ({ ok: true, json: async () => ({}) })]) {
+    assert.deepEqual(await moderateChat('kya shot hai', { ...options, fetchImpl }), { allowed: true, source: 'local' });
+  }
+  for (const payload of [{ promptFeedback: { blockReason: 'SAFETY' } }, { candidates: [{ finishReason: 'SAFETY' }] },
+    { candidates: [{ content: { parts: [{ text: '{"abusive":true}' }] } }] }]) {
+    const fetchImpl = async () => ({ ok: true, json: async () => payload });
+    assert.deepEqual(await moderateChat('sample', { ...options, fetchImpl }), { allowed: false, source: 'gemini' });
+  }
 });

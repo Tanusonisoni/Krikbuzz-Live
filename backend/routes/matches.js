@@ -8,7 +8,7 @@ import { Chat } from '../models/chat.js';
 import { createChatService } from '../services/chat.js';
 import { sharedChatRateLimiter } from '../services/chatRateLimiter.js';
 import { createAskMatchService } from '../services/askMatch.js';
-import { teamIdentifier } from '../services/scoring.js';
+import { runRate, teamIdentifier } from '../services/scoring.js';
 import { createScorecardService } from '../services/scorecards.js';
 
 const matchIdPattern = /^[a-zA-Z0-9_-]{1,64}$/;
@@ -39,6 +39,7 @@ export function createMatchesRouter({
         const firstInningsRuns = (match.inningsScores ?? []).find((score) => score.innings === 1)?.runs;
         return {
           ...match,
+          runRate: runRate(match.runs, match.legalBalls),
           teamAId: match.teamAId ?? teamIdentifier(match.teamA),
           teamBId: match.teamBId ?? teamIdentifier(match.teamB),
           battingTeam: battingFirst ? match.teamA : match.teamB,

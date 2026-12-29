@@ -62,6 +62,7 @@ test('GET /matches returns the seeded demo match', async () => {
   const response = await request(createApp()).get('/matches');
   assert.equal(response.status, 200);
   assert.equal(response.body[0].matchId, 'demo');
+  assert.equal(response.body[0].runRate, 13.5);
   assert.deepEqual([
     response.body[0].teamAId, response.body[0].teamBId,
     response.body[0].battingTeam, response.body[0].bowlingTeam, response.body[0].target,
